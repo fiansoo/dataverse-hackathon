@@ -63,14 +63,14 @@ class FastPaths(unittest.TestCase):
     def test_leaves(self):
         """Cutting the canonical array gives the same leaves as hklib, even with text that imitates JSON."""
         vector = json.loads((KIT / "test-vectors/merkle.json").read_bytes())
-        self.assertEqual(chain.proofs(vector["events"])["leaves"], vector["leaves_hex"])
+        self.assertEqual(chain.proofs(hklib.canonical_json(vector["events"]))["leaves"], vector["leaves_hex"])
         rng = random.Random(7)
         pieces = ['},{"action":', '{"action":', '"', "\\", "},{", "}", "{", ",", ":", "[", "]", "\n", "\x00", "é", " ", "😀", "action", " "]
         for size in (1, 2, 3, 50):
             for _ in range(200):
                 logs = [{key: "".join(rng.choices(pieces, k=rng.randint(0, 6))) for key in BATCH["logs"][0]} | {"status": rng.randint(0, 599)}
                         for _ in range(size)]
-                proof = chain.proofs(logs)
+                proof = chain.proofs(hklib.canonical_json(logs))
                 leaves = hklib.merkle_leaves(logs)
                 self.assertEqual(proof["leaves"], [leaf.hex() for leaf in leaves])
                 self.assertEqual(proof["merkle_root"], hklib.merkle_root(leaves))

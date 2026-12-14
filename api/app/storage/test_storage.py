@@ -119,7 +119,7 @@ class Pool:
         conn.commit = AsyncMock()
         copy = AsyncMock()
         copy.write.side_effect = lambda text: rows.extend(
-            dict(zip(hot.COLUMNS, line.split("\t"), strict=True)) for line in text.splitlines())
+            dict(zip(hot.COLUMNS, line.split("\t"), strict=True)) for line in text.decode().splitlines())
         cursor = conn.cursor.return_value.__aenter__.return_value
         cursor.copy = MagicMock()
         cursor.copy.return_value.__aenter__.return_value = copy
@@ -147,7 +147,7 @@ class Storage(unittest.IsolatedAsyncioTestCase):
 
     def test_vectors(self):
         vector = load("test-vectors/merkle.json")
-        proof = chain.proofs(vector["events"])
+        proof = chain.proofs(hklib.canonical_json(vector["events"]))
         self.assertEqual(proof["leaves"], vector["leaves_hex"])
         self.assertEqual(proof["merkle_root"], vector["root_hex"])
         vector = load("test-vectors/custody.json")

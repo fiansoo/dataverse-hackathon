@@ -1,7 +1,7 @@
-"""Object storage work in low priority child processes.
+"""Child processes of the API: one computes the batches, low priority ones handle object storage.
 
-In the API process it fights ingestion for the interpreter lock: at 15,000 events/s the integrity
-reads and the uploads multiplied the p99 latency by four. Children only see encrypted archives.
+In a single process all of this fights for the interpreter lock with the reception of batches.
+The storage children only see encrypted archives.
 """
 import asyncio
 import os
@@ -35,14 +35,14 @@ def _start(hosts, user, password):
 
 def _call(function, node, args):
     try:
-        return function(_clients[node], *args), None
+        return function(*((_clients[node],) if node else ()), *args), None
     except Exception as exc:  # noqa: BLE001 - not every exception can cross processes; its name can
         return None, type(exc).__name__
 
 
 class Children:
-    def __init__(self, count, *initargs):
-        self._new = lambda: ProcessPoolExecutor(count, get_context("spawn"), _start, initargs)
+    def __init__(self, count, initializer, *initargs):
+        self._new = lambda: ProcessPoolExecutor(count, get_context("spawn"), initializer, initargs)
         self._pool = self._new()
 
     async def run(self, function, node, args):
@@ -63,8 +63,9 @@ class Children:
 
 def start(hosts, settings):
     """One child per node for replication, so that a dead node only blocks its own; one for integrity."""
-    credentials = hosts, settings.minio_user, settings.minio_password
-    return {"replication": Children(len(hosts), *credentials), "integrity": Children(1, *credentials)}
+    credentials = _start, hosts, settings.minio_user, settings.minio_password
+    return {"compute": Children(1, None), "replication": Children(len(hosts), *credentials),
+            "integrity": Children(1, *credentials)}
 
 
 async def run(app, pool, function, node, *args):
@@ -73,3 +74,11 @@ async def run(app, pool, function, node, *args):
     if not children:
         return await asyncio.to_thread(function, app.state.minio[node], *args)
     return await children[pool].run(function, node, args)
+
+
+async def compute(app, function, *args):
+    """function(*args) in the computing child. There is only one, so it can keep data between two calls."""
+    children = getattr(app.state, "children", None)
+    if not children:
+        return function(*args)
+    return await children["compute"].run(function, None, args)

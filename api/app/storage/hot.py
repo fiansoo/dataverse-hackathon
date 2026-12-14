@@ -1,4 +1,3 @@
-from contextlib import asynccontextmanager
 from operator import itemgetter
 
 from .. import hklib
@@ -27,15 +26,15 @@ FROM (SELECT coalesce((SELECT current_hash FROM custody ORDER BY seq DESC LIMIT 
 """
 
 
-@asynccontextmanager
-async def writing(conn, batch, rows, proof):
-    """Send the events, then wait for PostgreSQL at the end of the block."""
+def copy_text(batch_id, rows, leaves):
     # Nothing to escape: validated UUIDs, dates and enums, integers, hexadecimal and our own markers.
-    lines = ["\t".join(map(str, _values(row))) + f"\t{batch['batch_id']}\t{i}\t{leaf}\n"
-             for i, (row, leaf) in enumerate(zip(rows, proof["leaves"], strict=True))]
+    return "".join(["\t".join(map(str, _values(row))) + f"\t{batch_id}\t{i}\t{leaf}\n"
+                    for i, (row, leaf) in enumerate(zip(rows, leaves, strict=True))]).encode()
+
+
+async def write(conn, text):
     async with conn.cursor() as cursor, cursor.copy(_COPY) as copy:
-        await copy.write("".join(lines))
-        yield
+        await copy.write(text)
 
 
 async def link(conn, batch, proof):

@@ -15,9 +15,8 @@ def split(array):
     return [part + b"}" for part in parts[:-1]] + parts[-1:]
 
 
-def proofs(logs):
-    # Ingestion keeps the canonical bytes it checked against payload_hash.
-    canonical = getattr(logs, "canonical", None) or hklib.canonical_json(logs)
+def proofs(canonical):
+    """Leaves, root and payload hash of the canonical JSON of the received events."""
     leaves = [hashlib.sha256(event).digest() for event in split(canonical)]
     return {
         "leaves": [leaf.hex() for leaf in leaves],

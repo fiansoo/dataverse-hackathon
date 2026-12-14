@@ -15,3 +15,6 @@ ALTER SYSTEM SET max_wal_size = '4GB';
 -- One slow vacuum at a time, so that it does not use the CPU quota ingestion needs.
 ALTER SYSTEM SET autovacuum_max_workers = 1;
 ALTER SYSTEM SET autovacuum_vacuum_cost_delay = '10ms';
+-- Automatic ANALYZE of the events table stalled ingestion for a second; a small sample is enough
+-- for our equality searches.
+ALTER SYSTEM SET default_statistics_target = 10;
