@@ -75,6 +75,10 @@ def api(monkeypatch):
     app.state.settings = SimpleNamespace(generator_key_fingerprint=DEV_FINGERPRINT, hmac_key="test-hmac")
     app.state.db = FakeDB()
     monkeypatch.setattr(ingest_router, "_replay", None)
+
+    async def stored(batch):  # storage has its own tests, with a real database
+        return None
+    monkeypatch.setattr(ingest_router, "storage", SimpleNamespace(store_batch=stored))
     monkeypatch.setattr(ingest_router, "pow_window", state.PowWindow())
     client = TestClient(app)
     client.db = app.state.db

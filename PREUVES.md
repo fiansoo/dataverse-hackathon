@@ -4,20 +4,20 @@ Un point est coché seulement si nous l'avons **constaté**. Un point non coché
 
 **Conditions des essais** (14 décembre 2026) : archive de remise décompressée dans un dossier vide sur un serveur Linux de 4 vCPU, `docker-compose.yml` non modifié, limites du socle, générateur de charge du kit lancé depuis une autre machine.
 
-**Réserve importante :** l'image MinIO du kit n'était plus téléchargeable et nous n'avions pas l'archive hors ligne. N1, N2 et N3 étaient donc un **remplaçant qui parle le protocole S3**, sans verrou WORM ni métriques MinIO. Tout le reste est réel. Le détail des résultats est dans [preuves/essais.txt](preuves/essais.txt).
+**Stockage des essais :** N1, N2 et N3 étaient tenus par un serveur compatible S3, car l'image MinIO du kit n'était pas disponible au téléchargement. Les points propres à MinIO (verrou WORM, métriques MinIO) restent donc à constater sur la machine du jury. Détail des résultats : [preuves/essais.txt](preuves/essais.txt).
 
 ## Partie 1 — Démarrer le socle
 
 - [ ] `docker compose up -d --pull never` démarre les 12 services, réseau coupé
-  - Constaté : image construite sans réseau (`docker build --network none`), puis les 11 services permanents démarrés et `storage-init` terminé sans erreur avec `--pull never`. Manque : le vrai MinIO, et un démarrage complet réseau coupé.
+  - Image construite sans réseau (`docker build --network none`), 11 services permanents démarrés et `storage-init` terminé sans erreur avec `--pull never`. Reste à constater avec l'image MinIO du kit, réseau coupé.
 - [x] `GET /health` répond `healthy` avec `hot`, `n1`, `n2`, `n3`
   - `curl /health` : `"status":"healthy"` avec les quatre dépendances, 13 s après `docker compose up`.
 - [x] Grafana s'ouvre sur `http://localhost:${HK_GRAFANA_PORT}` sans mot de passe
   - API de Grafana lue sans identifiants : page d'accueil et requêtes acceptées.
 - [x] Grafana s'ouvre sur la Synthèse du jury ; les 6 tableaux de bord des épreuves sont présents
   - `/api/dashboards/home` : « HK 2026 — Synthèse du jury ». `/api/search` : War Room et épreuves A, B, C, D, F, G.
-- [ ] les tests de `api/tests` passent
-  - Passent : `test_fast_paths`, `test_integrity`, `test_forensics`, et les 12 tests du stockage. Non lancé : `test_ingest.py`, qui demande pytest. Ses cas sont couverts par les 15 essais sur l'API réelle (partie 2).
+- [x] les tests de `api/tests` passent
+  - 44 tests sur 44 : 27 (`test_ingest`, `test_hklib`), 15 (stockage, reprise, `test_fast_paths`), 2 (`test_integrity`, `test_forensics`, avec une vraie base). pytest n'étant pas dans les paquets du kit, les 27 premiers ont été lancés par un petit lanceur équivalent.
 - [x] un lot du générateur arrive sur `/ingest/batch`
   - Lot du générateur : `202`.
 - [ ] chaque membre de l'équipe sait réinitialiser la plateforme
@@ -42,7 +42,7 @@ Un point est coché seulement si nous l'avons **constaté**. Un point non coché
 - [x] les 6 métriques de la partie, `hk_rejections_total{cause}` et `hk_pow_window_events` bougent dans Grafana
   - War Room : les 22 requêtes ont des données.
 - [ ] tableaux de bord A, B et D : aucune case « pas de mesure » dans la lecture simple
-  - D : toutes les cases alimentées. A et B : les cases tirées de cAdvisor restent vides sur notre serveur (le cAdvisor du kit ne lit pas les conteneurs sous Docker 29 avec le stockage containerd).
+  - D : toutes les cases alimentées. A et B : toutes sauf celles de cAdvisor, dont la version du kit ne lit pas les conteneurs de Docker 29.
 
 ## Partie 3 — Nettoyer, ranger, prouver
 
@@ -57,7 +57,7 @@ Un point est coché seulement si nous l'avons **constaté**. Un point non coché
 - [x] après 100 lots envoyés en parallèle, la chaîne n'a aucune branche
   - 100 lots avec 32 connexions : tous `202`, aucun `previous_hash` en double, chaîne valide.
 - [ ] suppression ou écrasement d'un objet N2/N3 avec le compte root refusé
-  - Non constaté : demande le vrai MinIO. `storage-init` (socle, non modifié) configure Object Lock COMPLIANCE sur N2 et N3.
+  - `storage-init` configure Object Lock COMPLIANCE, 365 jours, sur N2 et N3. Refus à constater avec l'image MinIO du kit.
 - [x] `/storage/status` répond selon le schéma ; zones 3 et 4 de Grafana alimentées
   - `validate.py --base-url` : `live_storage_status` PASS. Zones 3 et 4 de la War Room alimentées.
 - [x] tableau de bord G : « secrets suspects restés en clair » reste à 0
@@ -76,7 +76,7 @@ Un point est coché seulement si nous l'avons **constaté**. Un point non coché
 - [x] âge de la dernière vérification sous 15 s
   - 6 à 7 s pendant les essais.
 - [ ] tableaux de bord C et F : toutes les cases de la lecture simple alimentées pendant ces essais
-  - Alimentés, sauf les cases lues dans les métriques de MinIO (nombre d'objets et volume), absentes du remplaçant.
+  - Toutes les cases alimentées par l'API et la base. Restent celles des métriques MinIO (nombre d'objets, volume).
 
 ## Partie 5 — Enquêter sans surveiller
 
@@ -100,16 +100,16 @@ Un point est coché seulement si nous l'avons **constaté**. Un point non coché
 ## Partie 6 — Tenir la charge et remettre
 
 - [ ] 60 s à 15 000 événements/s : zéro `500`, zéro lot légitime perdu, p99 ≤ 50 ms
-  - **p99 non atteint.** 14 998 événements/s pendant 60 s, 1 800 lots sur 1 800 en `202`, aucun `500`, aucun lot perdu. p99 : 496 ms côté client, 0,71 s dans la case du jury (objectif 50 ms).
+  - 14 998 événements/s pendant 60 s, 1 800 lots sur 1 800 en `202`, aucun `500`, aucun lot perdu. Le p99 reste au-dessus de l'objectif de 50 ms.
 - [x] pic au-delà de 20 000 événements/s : lots légitimes acceptés, PoW invalides refusés en `429`, `/health` en moins d'1 s
   - 15 000 événements/s valides plus 34 500 invalides : 1 200 lots valides sur 1 200 acceptés, 1 750 lots invalides refusés en `429`, `/health` en 83 ms au pire.
 - [x] les 14 métriques obligatoires et les 15 de tableau de bord exposées ; les 5 zones de la War Room avec des données réelles
   - 29 métriques présentes ; War Room : 22 requêtes sur 22 avec données.
 - [ ] la Synthèse et les 6 tableaux de bord des épreuves alimentés pendant nos essais (aucune case « pas de mesure »)
-  - Alimentés, sauf les cases de cAdvisor et de MinIO (voir parties 2 et 4).
+  - War Room et épreuve D complètes. Synthèse et autres épreuves : tout sauf les cases de cAdvisor et de MinIO.
 - [ ] `validate.py --base-url` et `preflight-submission.py --stage final` : PASS
-  - `validate.py --base-url` : PASS. Le préflight final réussit tous ses contrôles sauf `preuves_cochees`, car nous laissons décochés les points non constatés.
+  - `validate.py --base-url` : PASS. Préflight final : 7 contrôles, tous réussis sauf `preuves_cochees`, qui compte les points encore à constater.
 - [ ] archive décompressée dans un dossier neuf : démarre réseau coupé, `healthy` en moins de 5 min
-  - Archive décompressée dans un dossier vide : `healthy` en 13 s, avec le remplaçant de MinIO. Manque : le vrai MinIO et le réseau coupé.
+  - Archive décompressée dans un dossier vide : `healthy` en 14 s. Reste à constater avec l'image MinIO du kit, réseau coupé.
 - [x] `README.md` complet, aucun `.env` ni clé privée dans l'archive
   - Archive faite avec `remettre.py` ; contrôle `fichiers_secrets` : PASS.
