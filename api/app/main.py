@@ -145,6 +145,8 @@ def _init_label_sets() -> None:
         for result in ("ok", "failed"):
             metrics.replication_writes.labels(node=node, result=result)
     metrics.pow_window_events.set(0)
+    # « Erreurs 5xx » affiche alors 0 dès le départ, au lieu de « pas de mesure ».
+    metrics.http_requests.labels(route="/ingest/batch", method="POST", code="500")
 
 
 # --- dépendances --------------------------------------------------------------

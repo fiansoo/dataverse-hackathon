@@ -18,7 +18,7 @@ _SECRET = re.compile(
 
 def redact(text):
     kinds = [match.lastgroup for match in _SECRET.finditer(text)]
-    return " ".join(f"[SECRET:{kind}]" for kind in kinds), Counter(kinds)
+    return " ".join(f"[SECRET-{kind}]" for kind in kinds), Counter(kinds)
 
 
 def clean_batch(logs, hmac_key):

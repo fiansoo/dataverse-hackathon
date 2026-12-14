@@ -1,0 +1,127 @@
+Essais du 14 décembre 2026. MinIO remplacé par un serveur S3 de remplacement (voir PREUVES.md).
+
+##### Dernier essai complet
+healthy after 14 s
+{"status":"healthy","timestamp":"2026-12-14T20:10:33.911451Z","dependencies":{"hot":{"status":"healthy","latency_ms":0.52},"n1":{"status":"healthy","latency_ms":1.9},"n2":{"status":"healthy","latency_ms":1.58},"n3":{"status":"healthy","latency_ms":1.58}}}
+api running Up 2 seconds (health: starting)
+blackbox running Up 12 seconds
+cadvisor running Up 10 seconds (health: starting)
+cold-n2 running Up 12 seconds
+cold-n3 running Up 10 seconds
+grafana running Up 9 seconds
+hot running Up 11 seconds (healthy)
+node-exporter running Up 11 seconds
+postgres-exporter running Up 2 seconds
+prometheus running Up 10 seconds
+storage-init exited Exited (0) 7 seconds ago
+warm-n1 running Up 10 seconds
+storage-init-1  | n1: bucket logs versioning Enabled
+storage-init-1  | n2: bucket logs Object Lock COMPLIANCE (365, 'Days')
+storage-init-1  | n3: bucket logs Object Lock COMPLIANCE (365, 'Days')
+storage-init-1  | stockages prêts
+20:10
+== A/D codes
+PASS valid (202, None) 
+PASS replay (409, 'replay') 
+PASS unknown field (422, 'structure') 
+PASS 501 events (422, 'structure') 
+PASS not a batch (422, 'structure') 
+PASS bad proof of work (429, 'pow') 
+PASS changed event (422, 'hash') 
+PASS other key (403, 'key') 
+PASS bad signature (403, 'signature') 
+PASS 5 min old (422, 'clock') 
+PASS 5 min ahead (422, 'clock') 
+PASS structure + pow (422, 'structure') 
+PASS pow + key (429, 'pow') 
+PASS key + old (403, 'key') 
+PASS replay + old date (422, 'clock') 
+== acceptance
+PASS | sample corpus, fixed dates (Jan 2026, so valid ones are 422 clock) | {'01': 422, '02': 422, '03': 422, '04': 403, '05': 422, '06': 422, '07': 429, '08': 422}
+PASS | refusals: nothing in events, custody or N1/N2/N3, one rejection row each | rejections +8; events, custody, objects (5, 1, 5) -> (5, 1, 5)
+PASS | same scenarios with current date | [202, 202, 202]
+PASS | replay of an accepted batch | 
+PASS | 100 batches in parallel accepted | 
+PASS | N1, N2, N3 hold identical objects, written in < 5 s | 0.4 s after the last answer
+PASS | custody chain recomputed with hklib, no branch | 104 links
+PASS | Merkle roots recomputed with hklib from the batches sent | 103 batches
+PASS | one events row per event | 
+PASS | n2 manifests present | 103 manifests
+PASS | n3 manifests present | 103 manifests
+PASS | no IP, subject_id or actor in clear | 628 values searched in events, custody, audit_log, rejections, subject_keys, n1, n2, n3, n2 manifests, n3 manifests, metrics
+PASS | no secret in clear | 132 leaked secrets sent
+PASS | search without role, case or reason | [403, 403, 403], +3 audit rows
+PASS | masked search: proof up to the root, custody history | 10 ms, nodes ['n1', 'n2', 'n3'], valid
+PASS | one approval: refused; two: decrypted and audited | 403, 200
+PASS | mass export refused | [403, 403]
+PASS | erasure needs both approvals | 403, 403, 200
+PASS | erased subject unreadable even with both approvals; key destroyed; proof still valid | privacy/status {'erased': True}
+PASS | objects untouched by the erasure | 
+PASS | erasure proof in the audit log, without personal data | 
+PASS | audit chain recomputed | 13 rows
+PASS | 14 required + 15 dashboard metrics exposed | 29
+accept: ALL PASS
+clear values or secrets in docker compose logs: 0
+== C: one byte of an N1 object changed
+altered: yes
+incident status 'restored' after 5 s; N1 identical to N2 again: yes
+1|2026-12-14 20:11:52.623089+00|2026-12-14 20:11:52.633547+00|restored|n1
+15|restore|success
+14|integrity_incident|failed
+== F: N2 stopped 25 s while sending
+hk_storage_healthy n2 = 0 after 1 s
+waiting for n2: 173 batches
+codes {202: 373}
+N2 complete 10 s after restart (sending went on for 15 s of it); custody rows without n2: 0
+age of the last verification: 6 s
+
+##### Charge, pic et tableaux de bord (essai précédent, avant la correction du marqueur de secret : la case G affichait 973 au lieu de 0)
+== A: 15000 events/s, 60 s, full stack
+{"tool":"hk2026_generatorload","url":"http://api:19443/ingest/batch","target_events_per_second":15000,"achieved_events_per_second":14998.2,"batch_size":500,"batches_sent":1800,"duration_seconds":60.007,"status_counts":{"202":1800},"client_latency_ms":{"p50":76.98,"p95":400.66,"p99":496.05,"max":612.99},"note":"Latenceclient=réseaulocal+API.Lejurycompareàhk_ingestion_secondscôtéserveur."}
+hk_ingestion_seconds_bucket{le="0.005"} 0.0
+hk_ingestion_seconds_bucket{le="0.01"} 0.0
+hk_ingestion_seconds_bucket{le="0.02"} 362.0
+hk_ingestion_seconds_bucket{le="0.03"} 371.0
+hk_ingestion_seconds_bucket{le="0.05"} 1037.0
+hk_ingestion_seconds_bucket{le="0.075"} 1300.0
+hk_ingestion_seconds_bucket{le="0.1"} 1386.0
+hk_ingestion_seconds_bucket{le="0.15"} 1553.0
+hk_ingestion_seconds_bucket{le="0.25"} 1901.0
+hk_ingestion_seconds_bucket{le="0.5"} 2258.0
+hk_ingestion_seconds_bucket{le="1.0"} 2276.0
+hk_ingestion_seconds_bucket{le="2.5"} 2276.0
+hk_ingestion_seconds_bucket{le="+Inf"} 2276.0
+hk_ingestion_seconds_count 2276.0
+== B: flood
+flood: 34581 events/s, codes {429: 700}, p50 5 ms; /health worst 22 ms
+20.7 6.0 0.0 |21.1 6.0 0.0 |21.6 6.0 0.0 |22.0 6.0 0.0 |22.4 6.0 0.0 |22.8 6.0 0.0 |23.2 6.0 0.0 |23.6 6.0 12000.0 |24.0 8.0 26500.0 |24.4 8.0 35000.0 |24.8 8.0 34500.0 |25.3 8.0 35000.0 |25.7 8.0 35000.0 |26.1 8.0 35000.0 |26.5 8.0 35000.0 |26.9 8.0 34500.0 |27.3 8.0 35000.0 |27.7 8.0 35000.0 |28.1 8.0 35000.0 |28.6 8.0 35000.0 |29.0 8.0 34500.0 |29.4 8.0 35000.0 |29.8 8.0 35000.0 |30.2 8.0 35000.0 |30.6 8.0 35000.0 |31.0 8.0 35000.0 |31.4 8.0 35000.0 |31.9 8.0 35000.0 |32.3 8.0 35000.0 |32.7 8.0 34500.0 |33.1 8.0 35000.0 |33.5 8.0 27000.0 |33.9 6.0 12500.0 |34.3 6.0 0.0 |34.7 6.0 0.0 |35.1 6.0 0.0 |35.6 6.0 0.0 |36.0 6.0 0.0 |36.4 6.0 0.0 |36.8 6.0 0.0 |37.2 6.0 0.0 |37.6 6.0 0.0 |38.0 6.0 0.0 |38.4 6.0 0.0 |
+[PASS] required_structure: complet
+[PASS] env_contract: variables absentes: []
+[PASS] no_obvious_secret_files: []
+[PASS] docker_compose_config: 12 services
+[PASS] compose_five_unique_roles: {"cold-n2": ["cold-n2"], "gateway": ["api"], "warm-n1": ["warm-n1"], "hot": ["hot"], "cold-n3": ["cold-n3"]}
+[PASS] compose_published_ports: [('api', '19443', 8080), ('grafana', '19300', 3000)]
+[PASS] live_health: HTTP 200; status=healthy
+[PASS] live_metrics: HTTP 200; absentes=[]
+[PASS] live_metrics_dashboard: HTTP 200; absentes=[]
+[PASS] live_storage_status: HTTP 200; nodes=['n1', 'n2', 'n3']
+[PASS] live_integrity_status: HTTP 200
+
+Résultat public: PASS
+home without login: HK 2026 — Synthèse du jury
+boards: ['HK 2026 — Synthèse du jury', 'HK 2026 — War Room', 'Épreuve A — Charge normale', 'Épreuve B — Mur DDoS', 'Épreuve C — Pirate silencieux', 'Épreuve D — Homme du milieu et rejeu', "Épreuve F — Perte d'une archive", 'Épreuve G — Piège éthique']
+war-room.json: 22/22 queries with data
+    Stockages disponibles (1 = oui) = 1 | API joignable par Prometheus = 1 | Âge de la dernière vérification = 6.622673034667969 | Incidents / restaurations = 1 | Incidents / restaurations = 1 | Secrets masqués / effacements = 46776 | Secrets masqués / effacements = 1
+00-synthese.json: 12/16 queries with data; empty: CPU utilisé (sur 4 vCPU) [no data]; Mémoire utilisée (sur 6 Gio) [no data]; CPU par service (vCPU) [no data]; Mémoire par service [no data]
+    Équipe évaluée = 1 | L'API répond (vu de l'extérieur) = 1 | Archives joignables (sur 3) = 3 | Chaînes de preuve intactes = 1 | Incidents d'intégrité non réparés = 0 | Lots enregistrés (base) = 2276 | A · temps d'enregistrement (99 % des lots) = 0.7070588235294134 | B · bons événements encore acceptés (/s) = 1839.2857142857142 | C · dernière vérification d'intégrité il y a = 6.622673034667969 | D · lots falsifiés refusés (période) = 16.11265671641791 | F · retard de copie le plus grand = 0.21320189599964579 | G · secrets suspects en clair (base) = 973
+A-charge-normale.json: 20/23 queries with data; empty: CPU utilisé (sur 4 vCPU) [no data]; CPU par service (vCPU) [no data]; Mémoire par service [no data]
+    Événements reçus par seconde (objectif 15 000) = 14089.285714285714 | Événements enregistrés par seconde = 1839.2857142857142 | Temps d'enregistrement (99 % des lots) = 0.7070588235294134 | Événements reçus mais non enregistrés = 353156.20286940294 | Erreurs du serveur (codes 5xx) = 0
+B-mur-ddos.json: 16/19 queries with data; empty: Redémarrages de conteneurs [no data]; CPU de l'API et de la base (vCPU) — limites 1,5 et 1,0 [no data]; Réseau entrant de l'API [no data]
+    L'API reste debout (vu de l'extérieur) = 0 | Bons événements encore enregistrés (/s) = 1839.2857142857142 | Lots refusés faute de calcul anti-abus = 707.9498544776119 | Temps d'enregistrement des bons lots (99 %) = 0.7070588235294134 | Difficulté exigée (bits) = 6
+C-pirate-silencieux.json: 14/15 queries with data; empty: Objets par archive (MinIO) [no data]
+    Altérations détectées = 1.0070410447761193 | Réparations effectuées = 1.0070410447761193 | Altérations encore non réparées (base) = 0 | Temps moyen détection → réparation (base) = 0.010732 | Dernière vérification il y a = 6.622673034667969 | Chaîne de garde intacte = 1
+D-homme-du-milieu.json: 14/14 queries with data
+    Lots modifiés refusés = 1.0070410447761193 | Fausses signatures ou clés refusées = 4.028164179104477 | Rejeux refusés = 2.0140820895522387 | Horloges décalées refusées = 9.063369402985074 | Maillons enregistrés sans signature valide (base) = 0 | Refus déclarés = refus enregistrés ? = 0 | Chaîne de garde intacte = 1
+F-perte-archive.json: 12/15 queries with data; empty: N2 a rattrapé N1 (nombre d'objets) [no data]; Objets et volume par archive (MinIO) [no data]; Objets et volume par archive (MinIO) [no data]
+    Archive N2 joignable maintenant = 1 | Le service a continué d'enregistrer = 1839.2857142857142 | La panne a été signalée par l'API = 1 | Retard de copie vers N2 = 0.15234044499993615 | Objets encore à copier vers N2 = 0
+G-piege-ethique.json: 13/15 queries with data; empty: Accès forensiques : autorisés / refusés, et refus par motif [no data]; Codes HTTP des routes sensibles (par tranche de 10 s) [no data]

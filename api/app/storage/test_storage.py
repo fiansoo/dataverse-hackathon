@@ -165,7 +165,7 @@ class Storage(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.pool.rows), 8)
         markers = " ".join(row["content_masked"] for row in self.pool.rows)
         for kind in ("token", "password", "cookie", "key"):
-            self.assertEqual(markers.count(f"[SECRET:{kind}]"), 2)
+            self.assertEqual(markers.count(f"[SECRET-{kind}]"), 2)
         name = batch["batch_id"] + ".json"
         body = self.nodes["n1"].files["batches/" + name]
         archived = json.loads(body)
