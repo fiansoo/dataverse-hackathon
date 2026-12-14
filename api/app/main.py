@@ -20,6 +20,7 @@ Les calculs communs (signature, PoW, Merkle, chaîne de garde, pseudonyme) sont 
 from __future__ import annotations
 
 import asyncio
+import gc
 import os
 import time
 import urllib3
@@ -33,6 +34,7 @@ from minio import Minio
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from psycopg_pool import AsyncConnectionPool
 
+from app import background
 from app.forensics.router import router as forensics_router
 from app.ingest.router import router as ingest_router
 from app.integrity.router import router as integrity_router
@@ -206,16 +208,21 @@ async def lifespan(app: FastAPI):
                     secure=False, http_client=urllib3.PoolManager(timeout=2, retries=False))
         for node in NODES
     }
+    app.state.children = background.start(MINIO_HOSTS, settings)
     _init_label_sets()
     app.state.verifier = Verifier(app)
     from .storage import recovery
     watchers = [asyncio.create_task(storage_watch(app)), asyncio.create_task(db_watch(app)),
                 asyncio.create_task(app.state.verifier.run_forever()),
                 asyncio.create_task(recovery.run(app))]
+    gc.collect()
+    gc.freeze()  # what is loaded now stays: do not pause ingestion to scan it again
     yield
     for watcher in watchers:
         watcher.cancel()
     await asyncio.gather(*watchers, return_exceptions=True)
+    for children in (app.state.children or {}).values():
+        children.stop()
     await app.state.db.close()
 
 

@@ -103,7 +103,7 @@ async def privacy_erase(subject_id: str, request: Request):
         return JSONResponse({"detail": "jury token and both approvals required"}, status_code=403)
     who = access.identity(request)
     async with request.app.state.db.connection() as conn, conn.transaction():
-        # Waits for batches being stored with this key (FOR SHARE in app/storage/crypto.py).
+        # A batch being stored may still use the key, but nobody can open what it seals afterwards.
         cur = await conn.execute(
             "SELECT wrapped_key, destroyed_at FROM subject_keys WHERE subject_pseudo = %s FOR UPDATE", (subject,))
         key = await cur.fetchone()

@@ -25,7 +25,7 @@ class Ctx:
     pow_window: PowWindow
     replay: ReplayStore
     timer: Timer = field(default_factory=Timer)
-    public_key: Any = None      # set by check_key, used by check_signature
+    structure_ok: bool = False  # already validated while parsing (fast.parse)
 
 
 # --- check 1: structure (mirror of contracts/batch.schema.json + event.schema.json) ----------
@@ -52,6 +52,8 @@ def _str(min_len: int = 0, max_len: int | None = None, pattern: re.Pattern | Non
             return False
         if pattern is not None and not pattern.fullmatch(v):
             return False
+        if not v.isascii() and any("\ud800" <= c <= "\udfff" for c in v):
+            return False  # not encodable in UTF-8, so it has no canonical form
         if fmt == "uuid":
             return bool(_UUID.fullmatch(v))
         if fmt == "date-time":
@@ -119,7 +121,7 @@ def structure_ok(batch: Any) -> bool:
 
 
 def check_structure(ctx: Ctx):
-    if not structure_ok(ctx.batch):
+    if not ctx.structure_ok and not structure_ok(ctx.batch):
         return "structure", 422
     # Counted only once the batch is well-formed: we need its event count.
     ctx.pow_window.add(len(ctx.batch["logs"]))
@@ -137,8 +139,18 @@ def check_pow(ctx: Ctx):
     return None if ok else ("pow", 429)
 
 
+class Logs(list):
+    """The received events, with their canonical bytes so that storage need not serialise them again."""
+    canonical: bytes
+
+
 def check_hash(ctx: Ctx):
-    return None if hklib.payload_hash(ctx.batch["logs"]) == ctx.batch["payload_hash"] else ("hash", 422)
+    logs = Logs(ctx.batch["logs"])
+    logs.canonical = hklib.canonical_json(logs)
+    if hklib.sha256_hex(logs.canonical) != ctx.batch["payload_hash"]:
+        return "hash", 422
+    ctx.batch["logs"] = logs
+    return None
 
 
 def check_key(ctx: Ctx):

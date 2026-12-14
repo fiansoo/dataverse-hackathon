@@ -59,6 +59,9 @@ class FakeDB:
                     db.rejections.append(params)
 
                 class Cur:
+                    async def fetchall(self):
+                        return []
+
                     async def fetchone(self):
                         return None
                 return Cur()

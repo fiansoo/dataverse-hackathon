@@ -36,8 +36,8 @@ class PowWindow:
 class ReplayStore:
     """batch_ids already accepted (or being stored right now).
 
-    claim() is atomic for one asyncio process: it re-checks after its only await.
-    The custody lookup (batch_id UNIQUE, filled by storage) keeps replays refused after a restart.
+    claim() is atomic for one asyncio process: it checks after its only await.
+    The ids in custody are loaded once, on the first batch: replays stay refused after a restart.
     # ponytail: unbounded in-memory set (~100 B per batch, ~10 MB/hour at 30 batches/s);
     # swap for a DB-only or TTL store if memory becomes a problem.
     """
@@ -45,17 +45,19 @@ class ReplayStore:
     def __init__(self, db=None) -> None:
         self._db = db
         self._seen: set[str] = set()
+        self._loaded = db is None
 
-    async def _in_custody(self, batch_id: str) -> bool:
-        if self._db is None:
-            return False
+    async def _load(self) -> None:
         async with self._db.connection() as conn:
-            cur = await conn.execute("SELECT 1 FROM custody WHERE batch_id = %s", (batch_id,))
-            return await cur.fetchone() is not None
+            cur = await conn.execute("SELECT batch_id::text FROM custody")
+            self._seen.update(row[0] for row in await cur.fetchall())
+        self._loaded = True
 
     async def claim(self, batch_id: str) -> bool:
         """True if never seen: the id is now reserved. False = replay."""
-        if batch_id in self._seen or await self._in_custody(batch_id) or batch_id in self._seen:
+        if not self._loaded:
+            await self._load()
+        if batch_id in self._seen:
             return False
         self._seen.add(batch_id)
         return True
@@ -63,3 +65,4 @@ class ReplayStore:
     def release(self, batch_id: str) -> None:
         """Undo a claim when storage failed, so the sender can retry."""
         self._seen.discard(batch_id)
+        self._loaded = self._db is None  # the commit may have succeeded before the error: ask the database again

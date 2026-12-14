@@ -21,26 +21,33 @@ def redact(text):
     return " ".join(f"[SECRET:{kind}]" for kind in kinds), Counter(kinds)
 
 
-def clean_event(event, hmac_key, pseudonyms=None):
+def clean_batch(logs, hmac_key):
+    """(rows, number of secrets masked by kind). Each distinct value is hashed once per batch.
+
+    Never cache across batches: that would keep clear IPs and identities in memory.
+    """
     if not hmac_key:
         raise ValueError("Missing HK_HMAC_KEY")
-    masked, counts = redact(event["free_text"])
-    # A batch-local cache avoids repeated HMACs; identifiers are never retained
-    # beyond the current batch or shared across requests.
-    if pseudonyms is None:
-        pseudonyms = {}
-
-    def pseudonym(value):
-        if value not in pseudonyms:
-            pseudonyms[value] = hklib.pseudonym(hmac_key, value)
-        return pseudonyms[value]
-
-    row = {k: event[k] for k in ("log_id", "timestamp", "source_type", "event_type", "status")}
-    for field in PERSONAL:
-        column = "subject" if field == "subject_id" else field
-        row[column + "_pseudo"] = pseudonym(event[field])
-    # Preserve grouping without copying arbitrary paths, queries or hostnames.
-    for field in ("action", "source_node"):
-        row[field] = pseudonym(event[field])
-    row["content_masked"] = masked
-    return row, counts
+    pseudo = {value: hklib.pseudonym(hmac_key, value)
+              for value in {event[field] for event in logs for field in (*PERSONAL, "action", "source_node")}}
+    masked, counts = {}, Counter()
+    for text, times in Counter(event["free_text"] for event in logs).items():
+        masked[text], kinds = redact(text)
+        for kind, found in kinds.items():
+            counts[kind] += found * times
+    rows = [{
+        "log_id": event["log_id"],
+        "timestamp": event["timestamp"],
+        "source_type": event["source_type"],
+        "event_type": event["event_type"],
+        "status": event["status"],
+        "src_ip_pseudo": pseudo[event["src_ip"]],
+        "dst_ip_pseudo": pseudo[event["dst_ip"]],
+        "subject_pseudo": pseudo[event["subject_id"]],
+        "actor_pseudo": pseudo[event["actor"]],
+        # Preserve grouping without copying arbitrary paths, queries or hostnames.
+        "action": pseudo[event["action"]],
+        "source_node": pseudo[event["source_node"]],
+        "content_masked": masked[event["free_text"]],
+    } for event in logs]
+    return rows, counts

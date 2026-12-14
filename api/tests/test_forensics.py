@@ -52,7 +52,7 @@ class Forensics(unittest.IsolatedAsyncioTestCase):
         from app import hklib, main
 
         self.app = main.app
-        with patch.object(main, "Minio", Node):
+        with patch.object(main, "Minio", Node), patch.object(main.background, "start", return_value=None):
             server = uvicorn.Server(uvicorn.Config(main.app, port=18081, log_level="error"))
             serving = asyncio.create_task(server.serve())
             while not server.started:

@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from app import storage
 
-from . import metrics, pipeline
+from . import fast, metrics, pipeline
 from .checks import Ctx
 from .rejections import record_rejection, sender_pseudo
 from .state import PowWindow, ReplayStore
@@ -42,15 +42,18 @@ async def ingest_batch(request: Request):
         body = await request.body()
     received = time.perf_counter()  # "réception complète du lot"
     with timer.stage("parse"):
-        try:
-            batch = json.loads(body)
-        except (ValueError, RecursionError):
-            batch = None
+        batch = fast.parse(body)
+        well_formed = batch is not None
+        if not well_formed:
+            try:
+                batch = json.loads(body)
+            except (ValueError, RecursionError):
+                batch = None
     n_events = len(batch["logs"]) if isinstance(batch, dict) and isinstance(batch.get("logs"), list) else 0
     metrics.logs_received(n_events)
 
     ctx = Ctx(batch=batch, now=clock(), trusted_fingerprint=settings.generator_key_fingerprint,
-              pow_window=pow_window, replay=_replay_store(request.app), timer=timer)
+              pow_window=pow_window, replay=_replay_store(request.app), timer=timer, structure_ok=well_formed)
     failure = await pipeline.run(ctx)
 
     if failure is not None:

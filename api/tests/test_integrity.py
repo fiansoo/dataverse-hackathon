@@ -119,7 +119,7 @@ class Integrity(unittest.IsolatedAsyncioTestCase):
         from app.storage import store_batch
 
         self.app = main.app
-        with patch.object(main, "Minio", Node):
+        with patch.object(main, "Minio", Node), patch.object(main.background, "start", return_value=None):
             server = uvicorn.Server(uvicorn.Config(main.app, port=18080, log_level="error"))
             serving = asyncio.create_task(server.serve())
             while not server.started:
