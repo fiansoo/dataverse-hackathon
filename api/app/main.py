@@ -206,12 +206,14 @@ async def lifespan(app: FastAPI):
     }
     _init_label_sets()
     app.state.verifier = Verifier(app)
+    from .storage import recovery
     watchers = [asyncio.create_task(storage_watch(app)), asyncio.create_task(db_watch(app)),
-                asyncio.create_task(app.state.verifier.run_forever())]
-    # À vous : démarrer ici vos autres tâches de fond (réplication...).
+                asyncio.create_task(app.state.verifier.run_forever()),
+                asyncio.create_task(recovery.run(app))]
     yield
     for watcher in watchers:
         watcher.cancel()
+    await asyncio.gather(*watchers, return_exceptions=True)
     await app.state.db.close()
 
 

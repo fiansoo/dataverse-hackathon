@@ -2,7 +2,10 @@
 from collections import Counter
 from time import monotonic
 
-from . import chain, clean, crypto, hot, metrics, objects
+from minio.error import S3Error
+from urllib3.exceptions import HTTPError
+
+from . import chain, clean, crypto, hot, metrics, objects, outbox
 
 
 async def store_batch(batch):
@@ -19,8 +22,14 @@ async def store_batch(batch):
     async with state.db.connection() as conn, conn.transaction():
         archive = await crypto.archive(conn, batch, rows, state.settings.master_key)
         await hot.write(conn, batch, rows, proof)
-        storage = await objects.replicate(batch["batch_id"], {
-            "archive": archive, "proof": proof, "started": started
-        })
-        await hot.record_copies(conn, batch["batch_id"], storage)
+        try:
+            storage = await objects.replicate(batch["batch_id"], {
+                "archive": archive, "proof": proof, "started": started
+            })
+        except (S3Error, HTTPError, OSError):
+            # The encrypted archive and custody record commit together. A worker
+            # resumes incomplete copies from this durable queue after an outage.
+            await outbox.enqueue(conn, batch["batch_id"], archive, proof)
+        else:
+            await hot.record_copies(conn, batch["batch_id"], storage)
     metrics.redactions(counts)
