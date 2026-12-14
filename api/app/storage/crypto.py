@@ -44,11 +44,14 @@ async def subject_keys(conn, master, subjects):
             for s, w in wrapped.items()}
 
 
-async def archive(conn, batch, rows, master_key):
+async def open_keys(conn, rows, master_key):
     if not master_key:
         raise ValueError("Missing HK_MASTER_KEY")
     master = AESGCM(hashlib.sha256(master_key.encode()).digest())
-    keys = await subject_keys(conn, master, list({row["subject_pseudo"] for row in rows}))
+    return await subject_keys(conn, master, list({row["subject_pseudo"] for row in rows}))
+
+
+def archive(batch, rows, keys):
     logs = []
     personal = split(hklib.canonical_json([{k: event[k] for k in PERSONAL} for event in batch["logs"]]))
     for data, row in zip(personal, rows, strict=True):

@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+import urllib3
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -32,6 +33,7 @@ from minio import Minio
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from psycopg_pool import AsyncConnectionPool
 
+from app import background
 from app.forensics.router import router as forensics_router
 from app.ingest.router import router as ingest_router
 from app.integrity.router import router as integrity_router
@@ -201,9 +203,11 @@ async def lifespan(app: FastAPI):
     app.state.db = AsyncConnectionPool(settings.db_dsn, min_size=2, max_size=10, open=False)
     await app.state.db.open(wait=False)
     app.state.minio = {
-        node: Minio(MINIO_HOSTS[node], access_key=settings.minio_user, secret_key=settings.minio_password, secure=False)
+        node: Minio(MINIO_HOSTS[node], access_key=settings.minio_user, secret_key=settings.minio_password,
+                    secure=False, http_client=urllib3.PoolManager(timeout=2, retries=False))
         for node in NODES
     }
+    app.state.children = background.start(MINIO_HOSTS, settings)
     _init_label_sets()
     app.state.verifier = Verifier(app)
     from .storage import recovery
@@ -214,6 +218,8 @@ async def lifespan(app: FastAPI):
     for watcher in watchers:
         watcher.cancel()
     await asyncio.gather(*watchers, return_exceptions=True)
+    for children in (app.state.children or {}).values():
+        children.stop()
     await app.state.db.close()
 
 

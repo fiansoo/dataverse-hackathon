@@ -15,7 +15,7 @@ import urllib.request
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from test_integrity import ROOT, Node  # also puts api/ on sys.path
+from test_integrity import ROOT, Node, wait_for_replication  # also puts api/ on sys.path
 
 REASON = "Investigation of a brute force attack"
 
@@ -52,7 +52,7 @@ class Forensics(unittest.IsolatedAsyncioTestCase):
         from app import hklib, main
 
         self.app = main.app
-        with patch.object(main, "Minio", Node):
+        with patch.object(main, "Minio", Node), patch.object(main.background, "start", return_value=None):
             server = uvicorn.Server(uvicorn.Config(main.app, port=18081, log_level="error"))
             serving = asyncio.create_task(server.serve())
             while not server.started:
@@ -69,6 +69,7 @@ class Forensics(unittest.IsolatedAsyncioTestCase):
                 private_key=gen["derive_dev_private_key"]()))
             code, _ = await self.http("POST", "/ingest/batch", data=json.dumps(batches[-1]).encode())
             self.assertEqual(code, 202)
+        await wait_for_replication(self.app, batches)
         await self.app.state.verifier.run_once()
         batch, event = batches[0], batches[0]["logs"][36]
         personal = ("src_ip", "dst_ip", "subject_id", "actor")

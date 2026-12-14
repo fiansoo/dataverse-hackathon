@@ -21,18 +21,19 @@ Person = Annotated[str, Field(min_length=1, max_length=128)]
 
 class Event(TypedDict):
     __pydantic_config__ = _STRICT
-    log_id: UUID
-    timestamp: UTC
-    source_type: Literal["http", "ssh", "db"]
-    source_node: Name
-    src_ip: IP
-    dst_ip: IP
-    subject_id: Person
-    actor: Person
+    # Alphabetical, like canonical JSON: serialising is faster when the keys are already sorted.
     action: Annotated[str, Field(min_length=1, max_length=512)]
-    status: Annotated[int, Field(ge=0, le=599)]
-    free_text: Annotated[str, Field(max_length=4096)]
+    actor: Person
+    dst_ip: IP
     event_type: Literal["normal", "ddos", "brute_force", "sqli", "secret_leak"]
+    free_text: Annotated[str, Field(max_length=4096)]
+    log_id: UUID
+    source_node: Name
+    source_type: Literal["http", "ssh", "db"]
+    src_ip: IP
+    status: Annotated[int, Field(ge=0, le=599)]
+    subject_id: Person
+    timestamp: UTC
 
 
 class Batch(TypedDict):
@@ -45,7 +46,7 @@ class Batch(TypedDict):
     signature: Annotated[str, Field(min_length=80, max_length=256, pattern="^[A-Za-z0-9+/]+={0,2}$")]
     pow_challenge: Annotated[str, Field(min_length=8, max_length=128)]
     pow_nonce: Annotated[int, Field(ge=0)]
-    pow_difficulty: Literal[6, 8]
+    pow_difficulty: Annotated[int, Field(ge=6, le=8, multiple_of=2)]  # 6 or 8; a Literal would let 6.0 through
     logs: Annotated[list[Event], Field(min_length=1, max_length=500)]
 
 

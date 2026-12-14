@@ -1,29 +1,29 @@
 """Storage boundary for batches that passed all seven ingestion checks."""
-from time import monotonic
+from asyncio import Semaphore
 
-from minio.error import S3Error
-from urllib3.exceptions import HTTPError
+from . import chain, clean, crypto, hot, metrics, outbox, recovery
 
-from . import chain, clean, crypto, hot, metrics, objects, outbox
+
+# PostgreSQL has one CPU: more batches at once only make each of them slower.
+_writers = Semaphore(3)
 
 
 async def store_batch(batch):
     from ..main import app
-    started = monotonic()
     state = app.state
     proof = chain.proofs(batch["logs"])
     rows, counts = clean.clean_batch(batch["logs"], state.settings.hmac_key)
-    async with state.db.connection() as conn, conn.transaction():
-        archive = await crypto.archive(conn, batch, rows, state.settings.master_key)
-        await hot.write(conn, batch, rows, proof)
-        try:
-            storage = await objects.replicate(batch["batch_id"], {
-                "archive": archive, "proof": proof, "started": started
-            })
-        except (S3Error, HTTPError, OSError):
-            # The encrypted archive and custody record commit together. A worker
-            # resumes incomplete copies from this durable queue after an outage.
-            await outbox.enqueue(conn, batch["batch_id"], archive, proof)
-        else:
-            await hot.record_copies(conn, batch["batch_id"], storage)
+    async with _writers, state.db.connection() as conn:  # one transaction, rolled back on any error
+        keys = await crypto.open_keys(conn, rows, state.settings.master_key)
+        async with hot.writing(conn, batch, rows, proof):
+            # PostgreSQL is already inserting the events while we encrypt.
+            packed = outbox.pack(batch["batch_id"], crypto.archive(batch, rows, keys), proof)
+        recovery.keep(batch["batch_id"], *packed)
+        # Durable work is committed with the event and custody rows. Object
+        # storage is never contacted while the custody lock is held.
+        # Sent in one go: PostgreSQL takes the lock, links and commits without waiting for us.
+        async with conn.pipeline():
+            await outbox.enqueue(conn, batch["batch_id"], *packed)
+            await hot.link(conn, batch, proof)
+            await conn.commit()
     metrics.redactions(counts)

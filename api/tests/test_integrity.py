@@ -70,6 +70,20 @@ class Node:
         return NS(mode="COMPLIANCE")
 
 
+async def wait_for_replication(app, batches):
+    batch_ids = [batch["batch_id"] for batch in batches]
+    async with asyncio.timeout(5):
+        while True:
+            async with app.state.db.connection() as conn:
+                cursor = await conn.execute(
+                    "SELECT count(*) FROM custody WHERE batch_id = ANY(%s::uuid[]) "
+                    "AND storage ?& ARRAY['n1','n2','n3']", (batch_ids,),
+                )
+                if (await cursor.fetchone())[0] == len(batch_ids):
+                    return
+            await asyncio.sleep(0.05)
+
+
 @unittest.skipUnless(os.environ.get("HK_TEST_DB"), "needs a test database (HK_TEST_DB=1)")
 class Integrity(unittest.IsolatedAsyncioTestCase):
     async def sql(self, query, *args):
@@ -105,7 +119,7 @@ class Integrity(unittest.IsolatedAsyncioTestCase):
         from app.storage import store_batch
 
         self.app = main.app
-        with patch.object(main, "Minio", Node):
+        with patch.object(main, "Minio", Node), patch.object(main.background, "start", return_value=None):
             server = uvicorn.Server(uvicorn.Config(main.app, port=18080, log_level="error"))
             serving = asyncio.create_task(server.serve())
             while not server.started:
@@ -120,6 +134,8 @@ class Integrity(unittest.IsolatedAsyncioTestCase):
         for batch in batches:
             await store_batch(batch)
         keys = [f"batches/{b['batch_id']}.json" for b in batches]
+
+        await wait_for_replication(self.app, batches)
 
         # Healthy: everything valid, and the SQL chain formula agrees with hklib.
         await verifier.run_once()

@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import hashlib
+import io
 import json
 import os
 import runpy
@@ -15,9 +16,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
+from minio.error import S3Error
 
 from .. import hklib, main
-from . import chain, clean, hot, outbox, status, store_batch
+from . import chain, clean, hot, recovery, status, store_batch
 
 KIT = Path(__file__).resolve().parents[3] / "docs" / "KIT"
 
@@ -36,6 +38,16 @@ class Node:
         self.files[key] = data
         return SimpleNamespace(version_id="v1")
 
+    def get_object(self, bucket, key):
+        if key not in self.files:
+            raise S3Error("NoSuchKey", "missing", key, None, None, None)
+        response = io.BytesIO(self.files[key])
+        response.release_conn = lambda: None
+        return response
+
+    def stat_object(self, bucket, key):
+        return SimpleNamespace(version_id="v1")
+
     def list_objects(self, bucket, recursive):
         return [SimpleNamespace(size=len(data)) for data in self.files.values()]
 
@@ -50,6 +62,7 @@ class Pool:
         self.links = []
         self.rows = []
         self.keys = {}
+        self.queue = {}
 
     @asynccontextmanager
     async def connection(self):
@@ -58,40 +71,66 @@ class Pool:
         link = {}
         locked = False
 
-        async def execute(sql, args=None):
+        async def execute(sql, args=None, binary=False):
             nonlocal locked
             result = None
-            if "INSERT INTO subject_keys" in sql:
+            if "SELECT subject_pseudo, wrapped_key" in sql:
+                values = [(subject, self.keys[subject]) for subject in args[0] if subject in self.keys]
+                return SimpleNamespace(fetchall=AsyncMock(return_value=values))
+            elif "INSERT INTO subject_keys" in sql:
                 for subject, wrapped in zip(*args, strict=True):
                     self.keys.setdefault(subject, wrapped)
-            elif "SELECT subject_pseudo, wrapped_key" in sql:
-                result = [(s, self.keys[s]) for s in args[0] if s in self.keys]
             elif "pg_advisory_xact_lock" in sql:
                 await self.lock.acquire()
                 locked = True
-            elif "SELECT current_hash" in sql:
-                if self.links:
-                    result = (self.links[-1]["current_hash"],)
-                await asyncio.sleep(0)
             elif "INSERT INTO custody" in sql:
-                link.update(args)
+                # The real formula is SQL: api/tests/test_integrity.py compares it with hklib.
+                await asyncio.sleep(0)
+                link.update(args, previous_hash=self.links[-1]["current_hash"] if self.links else args["genesis"])
+                link["current_hash"] = hklib.custody_hash(*(link[k] for k in (
+                    "previous_hash", "batch_id", "payload_hash", "merkle_root", "created_at", "source_module",
+                    "pow_nonce", "pow_difficulty")))
+            elif "INSERT INTO replication_outbox" in sql:
+                batch_id, body, manifest, digest = args
+                self.queue[batch_id] = [body, manifest, digest, {}]
+            elif "FROM replication_outbox WHERE NOT" in sql:
+                node, limit = args
+                result = [(batch_id, 0) for batch_id, item in self.queue.items()
+                          if node not in item[3]][:limit]
+                return SimpleNamespace(fetchall=AsyncMock(return_value=result))
+            elif "SELECT archive, manifest, object_hash" in sql:
+                result = tuple(self.queue[args[0]][:3])
+            elif "UPDATE replication_outbox SET completed" in sql:
+                for batch_id, result in args[0].obj.items():
+                    self.queue[batch_id][3].update(result)
             elif "UPDATE custody" in sql:
-                link["storage"] = args[0].obj
-            else:
+                for batch_id, result in args[0].obj.items():
+                    target = next(item for item in self.links if item["batch_id"] == batch_id)
+                    target.setdefault("storage", {}).update(result)
+            elif "DELETE FROM replication_outbox" in sql:
+                for batch_id in args[0]:
+                    if set(self.queue[batch_id][3]) == {"n1", "n2", "n3"}:
+                        del self.queue[batch_id]
+            elif "synchronous_commit" not in sql and "FOR NO KEY UPDATE" not in sql:
                 raise AssertionError("Unexpected query")
-            return SimpleNamespace(fetchone=AsyncMock(return_value=result), fetchall=AsyncMock(return_value=result))
+            return SimpleNamespace(fetchone=AsyncMock(return_value=result))
 
         conn.execute = execute
+        conn.commit = AsyncMock()
         copy = AsyncMock()
         copy.write.side_effect = lambda text: rows.extend(
             dict(zip(hot.COLUMNS, line.split("\t"), strict=True)) for line in text.splitlines())
         cursor = conn.cursor.return_value.__aenter__.return_value
         cursor.copy = MagicMock()
         cursor.copy.return_value.__aenter__.return_value = copy
+        conn.cursor.return_value.__aenter__.return_value.executemany = AsyncMock(
+            side_effect=lambda sql, data: rows.extend(data)
+        )
         try:
             yield conn
             self.rows.extend(rows)
-            self.links.append(link)
+            if link:
+                self.links.append(link)
         finally:
             if locked:
                 self.lock.release()
@@ -120,6 +159,8 @@ class Storage(unittest.IsolatedAsyncioTestCase):
         batch = self.batch
         original = hklib.canonical_json(batch)
         await store_batch(batch)
+        for node in ("n1", "n2", "n3"):
+            await recovery.process_node(main.app, node)
         self.assertTrue(original == hklib.canonical_json(batch))
         self.assertEqual(len(self.pool.rows), 8)
         markers = " ".join(row["content_masked"] for row in self.pool.rows)
@@ -168,17 +209,50 @@ class Storage(unittest.IsolatedAsyncioTestCase):
         subject = hklib.pseudonym(self.settings.hmac_key, event["subject_id"])
         self.pool.keys[subject] = None
         await store_batch(self.batch)
+        for node in ("n1", "n2", "n3"):
+            await recovery.process_node(main.app, node)
         self.assertIsNone(self.pool.keys[subject])
         key = "batches/" + self.batch["batch_id"] + ".json"
         self.assertIsNone(json.loads(self.nodes["n1"].files[key])["logs"][0]["personal_encrypted"])
 
     async def test_failure_queues_recovery(self):
         self.nodes["n2"].put_object = MagicMock(side_effect=OSError)
-        with patch.object(outbox, "enqueue", new_callable=AsyncMock) as enqueue:
-            await store_batch(self.batch)
-        enqueue.assert_awaited_once()
+        await store_batch(self.batch)
+        await asyncio.gather(*(recovery.process_node(main.app, n) for n in ("n1", "n2", "n3")))
+        self.assertEqual(set(self.pool.queue[self.batch["batch_id"]][3]), {"n1", "n3"})
         self.assertEqual(len(self.pool.links), 1)
         self.assertEqual(len(self.pool.rows), len(self.batch["logs"]))
+
+    async def test_replication_after_a_restart_or_a_failure(self):
+        """Without the recent copies, the outbox alone is enough, and an object already there is kept."""
+        await store_batch(self.batch)
+        recovery._recent.clear()
+        key = "batches/" + self.batch["batch_id"] + ".json"
+        self.nodes["n2"].files[key] = self.pool.queue[self.batch["batch_id"]][0]
+        self.nodes["n2"].put_object = MagicMock(side_effect=OSError)
+        await asyncio.gather(*(recovery.process_node(main.app, n) for n in ("n1", "n2", "n3")))
+        self.assertEqual(set(self.pool.links[0]["storage"]), {"n1", "n3"})
+        del self.nodes["n2"].put_object
+        await recovery.process_node(main.app, "n2")
+        self.assertEqual(self.pool.queue, {})
+        self.assertEqual(len({self.nodes[n].files[key] for n in self.nodes}), 1)
+
+    async def test_store_returns_without_contacting_minio(self):
+        for node in self.nodes.values():
+            node.put_object = MagicMock(side_effect=AssertionError("unexpected MinIO access"))
+        await store_batch(self.batch)
+        self.assertIn(self.batch["batch_id"], self.pool.queue)
+        for node in self.nodes.values():
+            node.put_object.assert_not_called()
+
+    async def test_parallel_workers_preserve_all_node_results(self):
+        await store_batch(self.batch)
+        await asyncio.gather(*(recovery.process_node(main.app, node) for node in ("n1", "n2", "n3")))
+        self.assertNotIn(self.batch["batch_id"], self.pool.queue)
+        self.assertEqual(set(self.pool.links[0]["storage"]), {"n1", "n2", "n3"})
+        key = "batches/" + self.batch["batch_id"] + ".json"
+        self.assertEqual(self.nodes["n1"].files[key], self.nodes["n2"].files[key])
+        self.assertEqual(self.nodes["n1"].files[key], self.nodes["n3"].files[key])
 
     async def test_concurrent_generator(self):
         generator = runpy.run_path(str(KIT / "generator-dev/hk2026_generator.py"))

@@ -11,7 +11,7 @@ from io import BytesIO
 
 from minio.error import S3Error
 
-from app import audit, hklib
+from app import audit, background, hklib
 
 BUCKET = "logs"
 MAX_INTERVAL_S = 10   # SUJET.md part 4: "10 au plus"
@@ -90,6 +90,19 @@ def latest_versions(client):
         raise Unreachable from exc
 
 
+def digests(client, keys, budget=None):
+    """SHA-256 of the objects (None if missing), in order, stopping once the time budget is spent."""
+    found, deadline = [], None if budget is None else time.monotonic() + budget
+    for key in keys:
+        started = time.monotonic()
+        if deadline is not None and started > deadline:
+            break
+        found.append(fetch(client, key)[1])
+        if deadline is not None:
+            time.sleep(time.monotonic() - started)  # half speed: N1 and the CPU also serve ingestion
+    return found
+
+
 def plan(rows, latest):
     """(suspects, others). Suspects are always read; others are read while the time budget lasts."""
     suspects, others = [], []
@@ -122,8 +135,8 @@ class Verifier:
             started = time.monotonic()
             await self._check_chains()
             try:
-                verified = await self._check_objects(started + BUDGET_S)
-            except Unreachable:
+                verified = await self._check_objects()
+            except (Unreachable, background.ChildError):
                 self.last["n1_reachable"] = False
                 raise
             duration = time.monotonic() - started
@@ -142,30 +155,32 @@ class Verifier:
         for chain, valid in self.chains.items():
             _metrics().chain_valid.labels(chain=chain).set(int(valid))
 
-    async def _check_objects(self, deadline):
+    async def _check_objects(self):
         async with self.app.state.db.connection() as conn:
             rows = [Row(values) for values in await (await conn.execute(_ROWS)).fetchall()]
-        n1 = self.app.state.minio["n1"]
-        latest = await asyncio.to_thread(latest_versions, n1)
+        latest = await background.run(self.app, "integrity", latest_versions, "n1")
         suspects, others = plan(rows, latest)
         healthy, verified = [], 0
-        for i, row in enumerate(suspects + others):
-            if i >= len(suspects) and time.monotonic() > deadline:
-                break
-            _, found = await asyncio.to_thread(fetch, n1, row.key)
-            verified += 1
-            _metrics().integrity_objects_verified.inc()
-            if found == row.expected and row.status != "corrupt":
-                healthy.append(row.seq)
+        for group, budget in ((suspects, None), (others, BUDGET_S)):
+            if not group:
                 continue
-            try:
-                await self._repair(row, found)
-            except Exception as exc:  # noqa: BLE001 - incident stays open and is retried next pass
-                _log.error("repair failed: %s", type(exc).__name__)
+            found = await background.run(self.app, "integrity", digests, "n1", [row.key for row in group], budget)
+            verified += len(found)
+            _metrics().integrity_objects_verified.inc(len(found))
+            for row, digest in zip(group, found):
+                if digest == row.expected and row.status != "corrupt":
+                    healthy.append(row.seq)
+                    continue
+                try:
+                    await self._repair(row, digest)
+                except Exception as exc:  # noqa: BLE001 - incident stays open and is retried next pass
+                    _log.error("repair failed: %s", type(exc).__name__)
         async with self.app.state.db.connection() as conn:
             await conn.execute(
                 "UPDATE custody SET last_verified_at = now(), integrity_status = "
-                "CASE integrity_status WHEN 'pending' THEN 'valid' ELSE integrity_status END WHERE seq = ANY(%s)",
+                "CASE integrity_status WHEN 'pending' THEN 'valid' ELSE integrity_status END WHERE seq IN "
+                # Ordered locks: replication updates the same rows.
+                "(SELECT seq FROM custody WHERE seq = ANY(%s) ORDER BY seq FOR NO KEY UPDATE)",
                 (healthy,))
         return verified
 

@@ -36,15 +36,22 @@ class FakeClient:
 class Recovery(unittest.TestCase):
     def test_new_object_is_written(self):
         client = FakeClient()
-        self.assertEqual(recovery._ensure_object(client, "key", b"data"), "v1")
+        self.assertEqual(recovery._ensure_object(client, "key", b"data"), ("v1", True))
         self.assertEqual(client.objects["key"], b"data")
         self.assertEqual(client.writes, 1)
 
     def test_retry_reuses_identical_object(self):
         client = FakeClient()
         client.objects["key"] = b"data"
-        self.assertEqual(recovery._ensure_object(client, "key", b"data"), "v1")
+        self.assertEqual(recovery._ensure_object(client, "key", b"data"), ("v1", False))
         self.assertEqual(client.writes, 0)
+
+    def test_unsent_batch_is_written_without_a_check(self):
+        client = FakeClient()
+        client.get_object = None
+        result, written, error = recovery._ensure_node(client, "n2", ("id", b"data", b"proof", "hash", False))
+        self.assertEqual((result["version_id"], written, error), ("v1", 2, None))
+        self.assertEqual(client.writes, 2)
 
     def test_conflicting_object_is_not_overwritten(self):
         client = FakeClient()
