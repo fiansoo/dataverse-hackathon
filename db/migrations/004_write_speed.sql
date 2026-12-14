@@ -18,3 +18,5 @@ ALTER SYSTEM SET autovacuum_vacuum_cost_delay = '10ms';
 -- Automatic ANALYZE of the events table stalled ingestion for a second; a small sample is enough
 -- for our equality searches.
 ALTER SYSTEM SET default_statistics_target = 10;
+-- Do not write each new 16 MB log file twice (zeros first): commits had to wait for it.
+ALTER SYSTEM SET wal_init_zero = off;
