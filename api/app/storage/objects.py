@@ -36,10 +36,9 @@ async def replicate(batch_id, obj):
     body = hklib.canonical_json(obj["archive"])
     digest = hklib.sha256_hex(body)
     manifest = hklib.canonical_json(dict(obj["proof"], batch_id=batch_id, object_hash=digest))
-    pending = metrics.collectors().replication_pending
     nodes = ("n1", "n2", "n3")
     for node in nodes:
-        pending.labels(node).inc()
+        metrics.change_in_flight(node, 1)
     try:
         return await asyncio.to_thread(
             _copy, app.state.minio, obj["started"], f"batches/{batch_id}.json",
@@ -47,4 +46,4 @@ async def replicate(batch_id, obj):
         )
     finally:
         for node in nodes:
-            pending.labels(node).dec()
+            metrics.change_in_flight(node, -1)
