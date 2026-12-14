@@ -83,7 +83,8 @@ class Pool:
 
         conn.execute = execute
         copy = AsyncMock()
-        copy.write_row.side_effect = lambda values: rows.append(dict(zip(hot.COLUMNS, values, strict=True)))
+        copy.write.side_effect = lambda text: rows.extend(
+            dict(zip(hot.COLUMNS, line.split("\t"), strict=True)) for line in text.splitlines())
         cursor = conn.cursor.return_value.__aenter__.return_value
         cursor.copy = MagicMock()
         cursor.copy.return_value.__aenter__.return_value = copy

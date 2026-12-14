@@ -1,11 +1,15 @@
+from operator import itemgetter
+
 from psycopg.types.json import Jsonb
 
 from . import chain
 
-COLUMNS = (
-    "log_id", "batch_id", "timestamp", "source_type", "source_node", "src_ip_pseudo", "dst_ip_pseudo",
-    "subject_pseudo", "actor_pseudo", "action", "status", "event_type", "content_masked", "leaf_index", "leaf_hash",
+_ROW = (
+    "log_id", "timestamp", "source_type", "source_node", "src_ip_pseudo", "dst_ip_pseudo",
+    "subject_pseudo", "actor_pseudo", "action", "status", "event_type", "content_masked",
 )
+_values = itemgetter(*_ROW)
+COLUMNS = (*_ROW, "batch_id", "leaf_index", "leaf_hash")
 # The table calls the event's own timestamp event_ts.
 _COPY = f"COPY events ({','.join(COLUMNS).replace('timestamp', 'event_ts')}) FROM STDIN"
 _LINK = """
@@ -20,10 +24,11 @@ VALUES
 
 
 async def write(conn, batch, rows, proof):
+    # Nothing to escape: validated UUIDs, dates and enums, integers, hexadecimal and our own markers.
+    lines = ["\t".join(map(str, _values(row))) + f"\t{batch['batch_id']}\t{i}\t{leaf}\n"
+             for i, (row, leaf) in enumerate(zip(rows, proof["leaves"], strict=True))]
     async with conn.cursor() as cursor, cursor.copy(_COPY) as copy:
-        for i, row in enumerate(rows):
-            full = dict(row, batch_id=batch["batch_id"], leaf_index=i, leaf_hash=proof["leaves"][i])
-            await copy.write_row([full[column] for column in COLUMNS])
+        await copy.write("".join(lines))
     # Reserve the unique batch and chain position before any WORM writes.
     await conn.execute(_LINK, await chain.link(conn, batch, proof))
 

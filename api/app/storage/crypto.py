@@ -6,6 +6,7 @@ import os
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .. import hklib
+from .chain import split
 from .clean import PERSONAL
 
 
@@ -49,13 +50,14 @@ async def archive(conn, batch, rows, master_key):
     master = AESGCM(hashlib.sha256(master_key.encode()).digest())
     keys = await subject_keys(conn, master, list({row["subject_pseudo"] for row in rows}))
     logs = []
-    for event, row in zip(batch["logs"], rows, strict=True):
+    personal = split(hklib.canonical_json([{k: event[k] for k in PERSONAL} for event in batch["logs"]]))
+    for data, row in zip(personal, rows, strict=True):
         subject = row["subject_pseudo"]
         cipher = keys[subject]
         encrypted = None
         if cipher is not None:
-            aad = hklib.canonical_json([batch["batch_id"], row["log_id"], subject])
-            data = hklib.canonical_json({k: event[k] for k in PERSONAL})
+            # Canonical JSON already: two UUIDs and a hexadecimal pseudonym need no escaping.
+            aad = f'["{batch["batch_id"]}","{row["log_id"]}","{subject}"]'.encode()
             encrypted = base64.b64encode(seal(cipher, data, aad)).decode("ascii")
         logs.append(dict(row, personal_encrypted=encrypted))
     # Preserve the public evidence needed to verify the signature over the

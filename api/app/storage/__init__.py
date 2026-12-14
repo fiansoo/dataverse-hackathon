@@ -1,5 +1,4 @@
 """Storage boundary for batches that passed all seven ingestion checks."""
-from collections import Counter
 from time import monotonic
 
 from minio.error import S3Error
@@ -13,12 +12,7 @@ async def store_batch(batch):
     started = monotonic()
     state = app.state
     proof = chain.proofs(batch["logs"])
-    rows = []
-    counts = Counter()
-    for event in batch["logs"]:
-        row, redactions = clean.clean_event(event, state.settings.hmac_key)
-        rows.append(row)
-        counts.update(redactions)
+    rows, counts = clean.clean_batch(batch["logs"], state.settings.hmac_key)
     async with state.db.connection() as conn, conn.transaction():
         archive = await crypto.archive(conn, batch, rows, state.settings.master_key)
         await hot.write(conn, batch, rows, proof)
