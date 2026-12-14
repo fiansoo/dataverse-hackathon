@@ -48,4 +48,11 @@ async def archive(conn, batch, rows, master_key):
             data = hklib.canonical_json({k: event[k] for k in PERSONAL})
             encrypted = base64.b64encode(seal(cipher, data, aad)).decode("ascii")
         logs.append(dict(row, personal_encrypted=encrypted))
-    return {"batch_id": batch["batch_id"], "logs": logs}
+    # Preserve the public evidence needed to verify the signature over the
+    # original payload hash without retaining the received plaintext logs.
+    return {
+        "batch_id": batch["batch_id"],
+        "public_key": batch["public_key"],
+        "signature": batch["signature"],
+        "logs": logs,
+    }

@@ -13,6 +13,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 from .. import hklib, main
 from . import chain, clean, status, store_batch
@@ -121,6 +123,15 @@ class Storage(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(markers.count(f"[SECRET:{kind}]"), 2)
         name = batch["batch_id"] + ".json"
         body = self.nodes["n1"].files["batches/" + name]
+        archived = json.loads(body)
+        self.assertEqual(archived["public_key"], batch["public_key"])
+        self.assertEqual(archived["signature"], batch["signature"])
+        # ECDSA signs SHA-256(canonical logs); its digest is retained separately.
+        hklib.load_public_key(archived["public_key"]).verify(
+            base64.b64decode(archived["signature"]),
+            bytes.fromhex(self.pool.links[0]["payload_hash"]),
+            ec.ECDSA(utils.Prehashed(hashes.SHA256())),
+        )
         digest = hklib.sha256_hex(body)
         for node, client in self.nodes.items():
             self.assertTrue(body == client.files["batches/" + name])
