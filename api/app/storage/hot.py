@@ -6,10 +6,14 @@ _INSERT = """
 INSERT INTO events
 (log_id,batch_id,event_ts,source_type,source_node,src_ip_pseudo,dst_ip_pseudo,
  subject_pseudo,actor_pseudo,action,status,event_type,content_masked,leaf_index,leaf_hash)
-VALUES
-(%(log_id)s,%(batch_id)s,%(timestamp)s,%(source_type)s,%(source_node)s,
- %(src_ip_pseudo)s,%(dst_ip_pseudo)s,%(subject_pseudo)s,%(actor_pseudo)s,
- %(action)s,%(status)s,%(event_type)s,%(content_masked)s,%(leaf_index)s,%(leaf_hash)s)
+SELECT log_id, batch_id, timestamp, source_type, source_node, src_ip_pseudo,
+       dst_ip_pseudo, subject_pseudo, actor_pseudo, action, status, event_type,
+       content_masked, leaf_index, leaf_hash
+FROM jsonb_to_recordset(%s::jsonb) AS event(
+    log_id uuid, batch_id uuid, timestamp timestamptz, source_type text, source_node text,
+    src_ip_pseudo text, dst_ip_pseudo text, subject_pseudo text, actor_pseudo text,
+    action text, status integer, event_type text, content_masked text, leaf_index integer, leaf_hash text
+)
 """
 _LINK = """
 INSERT INTO custody
@@ -23,11 +27,10 @@ VALUES
 
 
 async def write(conn, batch, rows, proof):
-    async with conn.cursor() as cursor:
-        await cursor.executemany(_INSERT, [
-            dict(row, batch_id=batch["batch_id"], leaf_index=i, leaf_hash=proof["leaves"][i])
-            for i, row in enumerate(rows)
-        ])
+    await conn.execute(_INSERT, (Jsonb([
+        dict(row, batch_id=batch["batch_id"], leaf_index=i, leaf_hash=proof["leaves"][i])
+        for i, row in enumerate(rows)
+    ]),))
     # Reserve the unique batch and chain position before any WORM writes.
     await conn.execute(_LINK, await chain.link(conn, batch, proof))
 

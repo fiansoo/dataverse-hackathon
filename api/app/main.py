@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+import urllib3
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -201,7 +202,8 @@ async def lifespan(app: FastAPI):
     app.state.db = AsyncConnectionPool(settings.db_dsn, min_size=2, max_size=10, open=False)
     await app.state.db.open(wait=False)
     app.state.minio = {
-        node: Minio(MINIO_HOSTS[node], access_key=settings.minio_user, secret_key=settings.minio_password, secure=False)
+        node: Minio(MINIO_HOSTS[node], access_key=settings.minio_user, secret_key=settings.minio_password,
+                    secure=False, http_client=urllib3.PoolManager(timeout=2, retries=False))
         for node in NODES
     }
     _init_label_sets()
