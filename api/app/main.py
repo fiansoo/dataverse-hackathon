@@ -33,6 +33,8 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, ge
 from psycopg_pool import AsyncConnectionPool
 
 from app.ingest.router import router as ingest_router
+from app.integrity.router import router as integrity_router
+from app.integrity.verifier import Verifier
 
 BUCKET = "logs"
 NODES = ("n1", "n2", "n3")
@@ -201,8 +203,10 @@ async def lifespan(app: FastAPI):
         for node in NODES
     }
     _init_label_sets()
-    watchers = [asyncio.create_task(storage_watch(app)), asyncio.create_task(db_watch(app))]
-    # À vous : démarrer ici vos tâches de fond (vérificateur d'intégrité, réplication...).
+    app.state.verifier = Verifier(app)
+    watchers = [asyncio.create_task(storage_watch(app)), asyncio.create_task(db_watch(app)),
+                asyncio.create_task(app.state.verifier.run_forever())]
+    # À vous : démarrer ici vos autres tâches de fond (réplication...).
     yield
     for watcher in watchers:
         watcher.cancel()
@@ -211,6 +215,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="HK 2026 - Chronique de confiance", lifespan=lifespan)
 app.include_router(ingest_router)
+app.include_router(integrity_router)
 
 
 @app.middleware("http")
@@ -258,16 +263,6 @@ def todo(part: str) -> JSONResponse:
 async def get_storage_status():
     from app.storage.status import storage_status  # late import: the module ships with feat/storage-integration
     return await storage_status()
-
-
-@app.get("/integrity/status")
-async def integrity_status():
-    return todo("partie 4")
-
-
-@app.post("/integrity/verify")
-async def integrity_verify():
-    return todo("partie 4")
 
 
 @app.get("/forensics/search")
