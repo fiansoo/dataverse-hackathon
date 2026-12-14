@@ -20,6 +20,7 @@ Les calculs communs (signature, PoW, Merkle, chaîne de garde, pseudonyme) sont 
 from __future__ import annotations
 
 import asyncio
+import gc
 import os
 import time
 import urllib3
@@ -214,6 +215,8 @@ async def lifespan(app: FastAPI):
     watchers = [asyncio.create_task(storage_watch(app)), asyncio.create_task(db_watch(app)),
                 asyncio.create_task(app.state.verifier.run_forever()),
                 asyncio.create_task(recovery.run(app))]
+    gc.collect()
+    gc.freeze()  # what is loaded now stays: do not pause ingestion to scan it again
     yield
     for watcher in watchers:
         watcher.cancel()

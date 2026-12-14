@@ -25,6 +25,9 @@ class ChildError(Exception):
 
 def _start(hosts, user, password):
     os.nice(10)  # ingestion first
+    # All children share one CPU: together they must not use up the container's quota, which would
+    # freeze the API too until the next period.
+    os.sched_setaffinity(0, {max(os.sched_getaffinity(0))})
     for node, host in hosts.items():
         _clients[node] = Minio(host, access_key=user, secret_key=password, secure=False,
                                http_client=urllib3.PoolManager(timeout=2, retries=False, maxsize=4))

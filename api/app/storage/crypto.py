@@ -52,7 +52,7 @@ async def open_keys(conn, rows, master_key):
 
 
 def archive(batch, rows, keys):
-    logs = []
+    """The batch as archived. Adds the encrypted personal data to the rows, which are already written."""
     personal = split(hklib.canonical_json([{k: event[k] for k in PERSONAL} for event in batch["logs"]]))
     for data, row in zip(personal, rows, strict=True):
         subject = row["subject_pseudo"]
@@ -62,12 +62,12 @@ def archive(batch, rows, keys):
             # Canonical JSON already: two UUIDs and a hexadecimal pseudonym need no escaping.
             aad = f'["{batch["batch_id"]}","{row["log_id"]}","{subject}"]'.encode()
             encrypted = base64.b64encode(seal(cipher, data, aad)).decode("ascii")
-        logs.append(dict(row, personal_encrypted=encrypted))
+        row["personal_encrypted"] = encrypted
     # Preserve the public evidence needed to verify the signature over the
     # original payload hash without retaining the received plaintext logs.
     return {
         "batch_id": batch["batch_id"],
         "public_key": batch["public_key"],
         "signature": batch["signature"],
-        "logs": logs,
+        "logs": rows,
     }

@@ -5,7 +5,7 @@ from . import chain, clean, crypto, hot, metrics, outbox, recovery
 
 
 # PostgreSQL has one CPU: more batches at once only make each of them slower.
-_writers = Semaphore(3)
+_writers = Semaphore(2)
 
 
 async def store_batch(batch):

@@ -15,7 +15,8 @@ from app import audit, background, hklib
 
 BUCKET = "logs"
 MAX_INTERVAL_S = 10   # SUJET.md part 4: "10 au plus"
-BUDGET_S = 3.0        # reading time per pass, so detection stays under 15 s and ingestion keeps the CPU
+BUDGET_S = 5.0        # reading time per pass, so that a pass always ends before the next one
+PAUSE = 5             # rest 5 times longer than each read: bursts would freeze ingestion (container CPU quota)
 RECENT = 100          # newest objects, always re-read in full
 # ponytail: only the newest 10,000 batches are watched; split the scan in pages if more are needed.
 WINDOW = 10_000
@@ -99,7 +100,7 @@ def digests(client, keys, budget=None):
             break
         found.append(fetch(client, key)[1])
         if deadline is not None:
-            time.sleep(time.monotonic() - started)  # half speed: N1 and the CPU also serve ingestion
+            time.sleep(PAUSE * (time.monotonic() - started))
     return found
 
 
