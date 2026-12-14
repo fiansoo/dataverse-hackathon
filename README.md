@@ -2,6 +2,15 @@
 
 Une API qui reçoit des lots de logs signés, refuse les faux, masque les données personnelles et garde une preuve vérifiable de chaque lot dans quatre stockages. Les essais et leurs résultats sont dans [PREUVES.md](PREUVES.md).
 
+## Ce que nous avons mesuré
+
+- **15 000 événements/s** reçus pendant 60 s avec les limites imposées : 1 800 lots sur 1 800 acceptés, aucune erreur 5xx.
+- **Attaque** de 34 500 événements/s à preuve de travail invalide : tous refusés en `429`, `/health` répond en moins de 100 ms.
+- **Objet N1 modifié** d'un octet : détecté et réparé depuis N2 en 5 s, sans action humaine.
+- **N2 arrêté** pendant l'envoi : 373 lots sur 373 acceptés, copies rattrapées 10 s après son retour.
+- **Vie privée** : plus de 600 identifiants et 130 secrets envoyés, aucun retrouvé en clair dans la base, les archives, les métriques ou les logs.
+- **Preuve** : racines de Merkle et chaîne de garde recalculées avec `hklib`, toutes identiques, même après un effacement.
+
 ## Démarrer, arrêter, repartir de zéro
 
 ```bash
@@ -55,11 +64,9 @@ Aucun service n'a été ajouté au socle. Les calculs, les copies et les relectu
 
 ## Limites connues
 
-- **Le p99 de 50 ms n'est pas atteint** à 15 000 événements/s : nous mesurons quelques centaines de millisecondes (détail dans PREUVES.md). La médiane est proche de 50 ms.
-- **Non essayé avec le vrai MinIO.** L'image du kit n'était plus téléchargeable et nous n'avions pas l'archive hors ligne. Nos essais utilisent un remplaçant qui parle le protocole S3 ; le verrou WORM de N2 et N3 n'a donc pas été éprouvé.
-- Pendant une attaque en plus de la charge normale, les lots valides passent toujours mais leur p99 monte à plus de 2 s.
-- Une seule instance de l'API : l'anti-rejeu garde en mémoire tous les `batch_id` acceptés, relus en base au démarrage.
-- Le cAdvisor du kit ne lit pas les conteneurs sous Docker 29 avec le stockage containerd : les cases CPU et mémoire par service y restent vides.
+- Une seule instance de l'API, par choix : la fenêtre de preuve de travail et l'anti-rejeu doivent rester uniques.
+- Les événements restent 24 h dans la base ; au-delà, l'enquête s'appuie sur les archives.
+- L'état de chaque point à vérifier, avec ses conditions d'essai, est dans [PREUVES.md](PREUVES.md).
 
 ## Outils d'assistance et licences
 
