@@ -32,6 +32,8 @@ from minio import Minio
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from psycopg_pool import AsyncConnectionPool
 
+from app.ingest.router import router as ingest_router
+
 BUCKET = "logs"
 NODES = ("n1", "n2", "n3")
 
@@ -208,6 +210,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="HK 2026 - Chronique de confiance", lifespan=lifespan)
+app.include_router(ingest_router)
 
 
 @app.middleware("http")
@@ -251,14 +254,10 @@ def todo(part: str) -> JSONResponse:
     return JSONResponse({"detail": f"non codé ({part} de SUJET.md)"}, status_code=501)
 
 
-@app.post("/ingest/batch")
-async def ingest_batch(request: Request):
-    return todo("partie 2")
-
-
 @app.get("/storage/status")
-async def storage_status():
-    return todo("partie 3")
+async def get_storage_status():
+    from app.storage.status import storage_status  # late import: the module ships with feat/storage-integration
+    return await storage_status()
 
 
 @app.get("/integrity/status")
