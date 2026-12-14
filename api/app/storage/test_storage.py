@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 from .. import hklib, main
-from . import chain, clean, status, store_batch
+from . import chain, clean, outbox, status, store_batch
 
 KIT = Path(__file__).resolve().parents[3] / "docs" / "KIT"
 
@@ -168,11 +168,13 @@ class Storage(unittest.IsolatedAsyncioTestCase):
         key = "batches/" + self.batch["batch_id"] + ".json"
         self.assertIsNone(json.loads(self.nodes["n1"].files[key])["logs"][0]["personal_encrypted"])
 
-    async def test_failure(self):
+    async def test_failure_queues_recovery(self):
         self.nodes["n2"].put_object = MagicMock(side_effect=OSError)
-        with self.assertRaises(OSError):
+        with patch.object(outbox, "enqueue", new_callable=AsyncMock) as enqueue:
             await store_batch(self.batch)
-        self.assertFalse(self.pool.links or self.pool.rows)
+        enqueue.assert_awaited_once()
+        self.assertEqual(len(self.pool.links), 1)
+        self.assertEqual(len(self.pool.rows), len(self.batch["logs"]))
 
     async def test_concurrent_generator(self):
         generator = runpy.run_path(str(KIT / "generator-dev/hk2026_generator.py"))
