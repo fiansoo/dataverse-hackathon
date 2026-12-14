@@ -1,6 +1,6 @@
 """Integrity checker end to end: real app and TimescaleDB, in-memory versioned MinIO stand-ins.
 
-Needs an EMPTY database with migration 001 and the HK_* variables, inside the API image:
+Needs an EMPTY database with the db/migrations files and the HK_* variables, inside the API image:
     HK_TEST_DB=1 python -m unittest discover -s api/tests -p test_integrity.py
 """
 
@@ -48,6 +48,10 @@ class Node:
         response = io.BytesIO(found[-1][1])
         response.release_conn = lambda: None
         return response
+
+    def stat_object(self, bucket, key):
+        self._up()
+        return NS(version_id=self.versions[key][-1][0])
 
     def list_objects(self, bucket, prefix="", recursive=False, include_version=False):
         self._up()

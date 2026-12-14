@@ -1,6 +1,6 @@
 """SUJET.md part 5 checklist over HTTP: real app and TimescaleDB, in-memory MinIO stand-ins.
 
-Needs an EMPTY database with migration 001 and the HK_* variables, inside the API image:
+Needs an EMPTY database with the db/migrations files and the HK_* variables, inside the API image:
     HK_TEST_DB=1 python -m unittest discover -s api/tests -p test_forensics.py
 """
 
