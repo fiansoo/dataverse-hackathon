@@ -32,4 +32,4 @@ TODO : ce qui ne marche pas ou pas encore, ce qui pourrait casser sous charge.
 
 ## Outils d'assistance et licences
 
-TODO : assistants de programmation utilisés (IA comprise), code repris, bibliothèques ajoutées et leur licence.
+Assistants de programmation (IA) : Claude Code (Anthropic), utilisé pour l'ingestion (api/app/ingest). TODO : compléter (autres assistants, code repris, bibliothèques ajoutées et leur licence).
