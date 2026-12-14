@@ -16,6 +16,7 @@ FROM (SELECT clock_timestamp() AS at, %s::text AS action, %s::text AS role, %s::
              %s::text AS reason, %s::text AS result, %s::jsonb AS details,
              coalesce((SELECT current_hash FROM audit_log ORDER BY seq DESC LIMIT 1), repeat('0', 64)) AS previous_hash
      ) AS entry
+RETURNING current_hash
 """
 
 _BROKEN = f"""
@@ -27,13 +28,22 @@ WHERE previous_hash <> parent OR current_hash <> expected
 """
 
 
-async def append(conn, action, result, *, role=None, case_id=None, reason=None, details=None):
-    """Call inside a transaction, as its last statement: the chain head stays locked until commit."""
-    from app.main import metrics
-    # Separate statement, so the INSERT sees the row committed by the previous lock holder.
+async def lock(conn):
+    # Separate statement, so the next one sees the row committed by the previous lock holder.
     await conn.execute("SELECT pg_advisory_xact_lock(hashtext('audit_log'))")
-    await conn.execute(_APPEND, (action, role, case_id, reason, result, Jsonb(details or {})))
+
+
+async def append(conn, action, result, *, role=None, case_id=None, reason=None, details=None):
+    """Add a row and return its hash.
+
+    Call inside a transaction, as its last statement: the chain head stays locked until commit.
+    """
+    from app.main import metrics
+    await lock(conn)
+    cur = await conn.execute(_APPEND, (action, role, case_id, reason, result, Jsonb(details or {})))
+    current_hash, = await cur.fetchone()
     metrics.audit_entries.labels(action=action, result=result).inc()
+    return current_hash
 
 
 async def chain_valid(conn) -> bool:

@@ -32,9 +32,11 @@ from minio import Minio
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from psycopg_pool import AsyncConnectionPool
 
+from app.forensics.router import router as forensics_router
 from app.ingest.router import router as ingest_router
 from app.integrity.router import router as integrity_router
 from app.integrity.verifier import Verifier
+from app.storage.status import storage_status
 
 BUCKET = "logs"
 NODES = ("n1", "n2", "n3")
@@ -218,6 +220,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="HK 2026 - Chronique de confiance", lifespan=lifespan)
 app.include_router(ingest_router)
 app.include_router(integrity_router)
+app.include_router(forensics_router)
 
 
 @app.middleware("http")
@@ -257,31 +260,6 @@ async def prometheus_metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-def todo(part: str) -> JSONResponse:
-    return JSONResponse({"detail": f"non codé ({part} de SUJET.md)"}, status_code=501)
-
-
 @app.get("/storage/status")
 async def get_storage_status():
-    from app.storage.status import storage_status  # late import: the module ships with feat/storage-integration
     return await storage_status()
-
-
-@app.get("/forensics/search")
-async def forensics_search():
-    return todo("partie 5")
-
-
-@app.post("/privacy/erase/{subject_id}")
-async def privacy_erase(subject_id: str):
-    return todo("partie 5")
-
-
-@app.get("/privacy/status/{subject_id}")
-async def privacy_status(subject_id: str):
-    return todo("partie 5")
-
-
-@app.get("/audit/access")
-async def audit_access():
-    return todo("partie 5")

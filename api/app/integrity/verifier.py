@@ -28,7 +28,7 @@ SELECT seq, batch_id::text, coalesce(storage#>>'{{n1,key}}', 'batches/' || batch
        coalesce(storage#>>'{{n1,sha256}}', storage#>>'{{n2,sha256}}', storage#>>'{{n3,sha256}}'),
        storage#>>'{{n1,version_id}}', storage#>>'{{n2,version_id}}', storage#>>'{{n3,version_id}}',
        integrity_status, last_verified_at
-FROM custody WHERE storage <> '{{}}'::jsonb ORDER BY seq DESC LIMIT {WINDOW}
+FROM custody WHERE storage ? 'n1' ORDER BY seq DESC LIMIT {WINDOW}
 """
 
 # Same formula as hklib.custody_hash, run by PostgreSQL to keep the API responsive.
