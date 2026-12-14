@@ -2,15 +2,12 @@ from psycopg.types.json import Jsonb
 
 from . import chain
 
-_INSERT = """
-INSERT INTO events
-(log_id,batch_id,event_ts,source_type,source_node,src_ip_pseudo,dst_ip_pseudo,
- subject_pseudo,actor_pseudo,action,status,event_type,content_masked,leaf_index,leaf_hash)
-VALUES
-(%(log_id)s,%(batch_id)s,%(timestamp)s,%(source_type)s,%(source_node)s,
- %(src_ip_pseudo)s,%(dst_ip_pseudo)s,%(subject_pseudo)s,%(actor_pseudo)s,
- %(action)s,%(status)s,%(event_type)s,%(content_masked)s,%(leaf_index)s,%(leaf_hash)s)
-"""
+COLUMNS = (
+    "log_id", "batch_id", "timestamp", "source_type", "source_node", "src_ip_pseudo", "dst_ip_pseudo",
+    "subject_pseudo", "actor_pseudo", "action", "status", "event_type", "content_masked", "leaf_index", "leaf_hash",
+)
+# The table calls the event's own timestamp event_ts.
+_COPY = f"COPY events ({','.join(COLUMNS).replace('timestamp', 'event_ts')}) FROM STDIN"
 _LINK = """
 INSERT INTO custody
 (batch_id,source_module,key_fingerprint,created_at,event_count,payload_hash,
@@ -23,11 +20,10 @@ VALUES
 
 
 async def write(conn, batch, rows, proof):
-    async with conn.cursor() as cursor:
-        await cursor.executemany(_INSERT, [
-            dict(row, batch_id=batch["batch_id"], leaf_index=i, leaf_hash=proof["leaves"][i])
-            for i, row in enumerate(rows)
-        ])
+    async with conn.cursor() as cursor, cursor.copy(_COPY) as copy:
+        for i, row in enumerate(rows):
+            full = dict(row, batch_id=batch["batch_id"], leaf_index=i, leaf_hash=proof["leaves"][i])
+            await copy.write_row([full[column] for column in COLUMNS])
     # Reserve the unique batch and chain position before any WORM writes.
     await conn.execute(_LINK, await chain.link(conn, batch, proof))
 

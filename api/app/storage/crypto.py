@@ -14,30 +14,40 @@ def seal(cipher, data, aad):
     return nonce + cipher.encrypt(nonce, data, aad)
 
 
-async def subject_key(conn, master, subject):
-    aad = subject.encode()
-    candidate = AESGCM.generate_key(bit_length=256)
-    await conn.execute(
-        "INSERT INTO subject_keys(subject_pseudo, wrapped_key) VALUES (%s,%s) "
-        "ON CONFLICT (subject_pseudo) DO NOTHING",
-        (subject, seal(master, candidate, aad)),
-    )
+async def _load(conn, subjects):
     cursor = await conn.execute(
-        "SELECT wrapped_key FROM subject_keys WHERE subject_pseudo=%s FOR SHARE", (subject,)
+        "SELECT subject_pseudo, wrapped_key FROM subject_keys WHERE subject_pseudo = ANY(%s)", (subjects,)
     )
-    wrapped, = await cursor.fetchone()
-    if wrapped is None:  # Never recreate a destroyed key.
-        return None
-    return AESGCM(master.decrypt(wrapped[:12], wrapped[12:], aad))
+    return dict(await cursor.fetchall())
+
+
+async def subject_keys(conn, master, subjects):
+    """{subject: cipher, or None if the key was destroyed}. One query once every subject is known.
+
+    No row lock: if an erasure commits meanwhile, what is sealed here can no longer be opened by anyone.
+    """
+    wrapped = await _load(conn, subjects)
+    # Sorted, so that concurrent batches insert in the same order and cannot deadlock.
+    missing = sorted(set(subjects) - wrapped.keys())
+    if missing:
+        candidates = [seal(master, AESGCM.generate_key(bit_length=256), s.encode()) for s in missing]
+        await conn.execute(
+            "INSERT INTO subject_keys(subject_pseudo, wrapped_key) "
+            "SELECT * FROM unnest(%s::text[], %s::bytea[]) ON CONFLICT (subject_pseudo) DO NOTHING",
+            (missing, candidates),
+        )
+        # Read back: another batch may have created some of these keys first.
+        wrapped |= await _load(conn, missing)
+    # Never recreate a destroyed key.
+    return {s: None if w is None else AESGCM(master.decrypt(w[:12], w[12:], s.encode()))
+            for s, w in wrapped.items()}
 
 
 async def archive(conn, batch, rows, master_key):
     if not master_key:
         raise ValueError("Missing HK_MASTER_KEY")
     master = AESGCM(hashlib.sha256(master_key.encode()).digest())
-    keys = {}
-    for subject in sorted({row["subject_pseudo"] for row in rows}):
-        keys[subject] = await subject_key(conn, master, subject)
+    keys = await subject_keys(conn, master, list({row["subject_pseudo"] for row in rows}))
     logs = []
     for event, row in zip(batch["logs"], rows, strict=True):
         subject = row["subject_pseudo"]

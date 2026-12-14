@@ -40,4 +40,4 @@ TODO : ce qui ne marche pas ou pas encore, ce qui pourrait casser sous charge.
 
 ## Outils d'assistance et licences
 
-Assistants de programmation (IA) : Claude Code (Anthropic), utilisé pour l'ingestion (api/app/ingest), le contrôle d'intégrité (api/app/integrity), le journal d'audit (api/app/audit.py), la recherche forensique et l'effacement (api/app/forensics). TODO : compléter (autres assistants, code repris, bibliothèques ajoutées et leur licence).
+Assistants de programmation (IA) : Claude Code (Anthropic), utilisé pour l'ingestion (api/app/ingest), le contrôle d'intégrité (api/app/integrity), le journal d'audit (api/app/audit.py), la recherche forensique et l'effacement (api/app/forensics), l'optimisation du stockage (api/app/storage/crypto.py, hot.py). TODO : compléter (autres assistants, code repris, bibliothèques ajoutées et leur licence).

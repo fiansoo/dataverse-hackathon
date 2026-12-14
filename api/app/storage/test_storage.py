@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 
 from .. import hklib, main
-from . import chain, clean, outbox, status, store_batch
+from . import chain, clean, hot, outbox, status, store_batch
 
 KIT = Path(__file__).resolve().parents[3] / "docs" / "KIT"
 
@@ -62,9 +62,10 @@ class Pool:
             nonlocal locked
             result = None
             if "INSERT INTO subject_keys" in sql:
-                self.keys.setdefault(*args)
-            elif "SELECT wrapped_key" in sql:
-                result = (self.keys[args[0]],)
+                for subject, wrapped in zip(*args, strict=True):
+                    self.keys.setdefault(subject, wrapped)
+            elif "SELECT subject_pseudo, wrapped_key" in sql:
+                result = [(s, self.keys[s]) for s in args[0] if s in self.keys]
             elif "pg_advisory_xact_lock" in sql:
                 await self.lock.acquire()
                 locked = True
@@ -78,12 +79,14 @@ class Pool:
                 link["storage"] = args[0].obj
             else:
                 raise AssertionError("Unexpected query")
-            return SimpleNamespace(fetchone=AsyncMock(return_value=result))
+            return SimpleNamespace(fetchone=AsyncMock(return_value=result), fetchall=AsyncMock(return_value=result))
 
         conn.execute = execute
-        conn.cursor.return_value.__aenter__.return_value.executemany = AsyncMock(
-            side_effect=lambda sql, data: rows.extend(data)
-        )
+        copy = AsyncMock()
+        copy.write_row.side_effect = lambda values: rows.append(dict(zip(hot.COLUMNS, values, strict=True)))
+        cursor = conn.cursor.return_value.__aenter__.return_value
+        cursor.copy = MagicMock()
+        cursor.copy.return_value.__aenter__.return_value = copy
         try:
             yield conn
             self.rows.extend(rows)
