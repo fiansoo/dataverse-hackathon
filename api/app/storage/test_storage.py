@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, utils
 from .. import hklib, main
 from . import chain, clean, status, store_batch
 
-KIT = Path(__file__).resolve().parents[4]
+KIT = Path(__file__).resolve().parents[3] / "docs" / "KIT"
 
 
 def load(name):
