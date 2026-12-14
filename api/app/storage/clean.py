@@ -21,16 +21,26 @@ def redact(text):
     return " ".join(f"[SECRET:{kind}]" for kind in kinds), Counter(kinds)
 
 
-def clean_event(event, hmac_key):
+def clean_event(event, hmac_key, pseudonyms=None):
     if not hmac_key:
         raise ValueError("Missing HK_HMAC_KEY")
     masked, counts = redact(event["free_text"])
+    # A batch-local cache avoids repeated HMACs; identifiers are never retained
+    # beyond the current batch or shared across requests.
+    if pseudonyms is None:
+        pseudonyms = {}
+
+    def pseudonym(value):
+        if value not in pseudonyms:
+            pseudonyms[value] = hklib.pseudonym(hmac_key, value)
+        return pseudonyms[value]
+
     row = {k: event[k] for k in ("log_id", "timestamp", "source_type", "event_type", "status")}
     for field in PERSONAL:
         column = "subject" if field == "subject_id" else field
-        row[column + "_pseudo"] = hklib.pseudonym(hmac_key, event[field])
+        row[column + "_pseudo"] = pseudonym(event[field])
     # Preserve grouping without copying arbitrary paths, queries or hostnames.
     for field in ("action", "source_node"):
-        row[field] = hklib.pseudonym(hmac_key, event[field])
+        row[field] = pseudonym(event[field])
     row["content_masked"] = masked
     return row, counts

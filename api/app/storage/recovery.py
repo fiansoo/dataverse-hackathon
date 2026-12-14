@@ -48,60 +48,88 @@ def _ensure_node(client, node, batch_id, body, manifest, digest):
     return {"key": key, "version_id": version_id, "sha256": digest}
 
 
-async def process_one(app):
-    """Claim one row until its node results are saved; returns whether work existed."""
-    async with app.state.db.connection() as conn, conn.transaction():
+async def process_node(app, node, limit=16):
+    """Copy a bounded batch for one node without locking rows during network I/O."""
+    async with app.state.db.connection() as conn:
         cur = await conn.execute(
-            "SELECT batch_id::text, archive, manifest, object_hash, completed "
-            "FROM replication_outbox ORDER BY last_attempt_at NULLS FIRST, created_at "
-            "FOR UPDATE SKIP LOCKED LIMIT 1"
+            "SELECT batch_id::text, archive, manifest, object_hash, "
+            "EXTRACT(EPOCH FROM (now() - created_at)) "
+            "FROM replication_outbox WHERE NOT (completed ? %s) "
+            "ORDER BY created_at, batch_id LIMIT %s", (node, limit),
         )
-        row = await cur.fetchone()
-        if row is None:
+        rows = await cur.fetchall()
+    selected_at = monotonic()
+    for offset in range(0, len(rows), 4):
+        group = rows[offset:offset + 4]
+        results = await asyncio.gather(*(_copy_row(app, node, row) for row in group))
+        if not any(results):
             return False
-        batch_id, body, manifest, digest, completed = row
-        body, manifest = bytes(body), bytes(manifest)
-        started = monotonic()
-        new_results = {}
-        for node in _NODES:
-            if node in completed:
-                continue
-            try:
-                completed[node] = await asyncio.to_thread(
-                    _ensure_node, app.state.minio[node], node, batch_id, body, manifest, digest
-                )
-                new_results[node] = completed[node]
-                metrics.synced(node, started)
-            except Exception as exc:
-                # Never log data, object content, or credentials.
-                _LOG.warning("replication failed for %s: %s", node, type(exc).__name__)
-        if new_results:
-            await conn.execute(
-                "UPDATE custody SET storage=storage || %s WHERE batch_id=%s",
-                (Jsonb(new_results), batch_id),
-            )
-        if all(node in completed for node in _NODES):
-            await conn.execute("DELETE FROM replication_outbox WHERE batch_id=%s", (batch_id,))
-        else:
-            await conn.execute(
-                "UPDATE replication_outbox SET completed=%s, last_attempt_at=now() WHERE batch_id=%s",
-                (Jsonb(completed), batch_id),
-            )
-        return True
+        async with app.state.db.connection() as conn:
+            for (batch_id, _, _, _, age), result in zip(group, results, strict=True):
+                if result is None:
+                    continue
+                async with conn.transaction():
+                    await _complete_copy(conn, node, batch_id, result)
+                metrics.synced(node, selected_at - max(0.0, float(age)))
+    return len(rows) == limit
 
 
-async def run(app):
-    """Run until cancelled. The app owner must start this during app lifespan."""
+async def _copy_row(app, node, row):
+    batch_id, body, manifest, digest, _ = row
+    try:
+        return await asyncio.to_thread(
+            _ensure_node, app.state.minio[node], node, batch_id,
+            bytes(body), bytes(manifest), digest,
+        )
+    except Exception as exc:
+        _LOG.warning("replication failed for %s: %s", node, type(exc).__name__)
+        return None
+
+
+async def _complete_copy(conn, node, batch_id, result):
+    # PostgreSQL serializes updates to each row and merges node results.
+    update = Jsonb({node: result})
+    cursor = await conn.execute(
+        "UPDATE replication_outbox SET completed=completed || %s "
+        "WHERE batch_id=%s RETURNING batch_id", (update, batch_id),
+    )
+    if await cursor.fetchone() is None:
+        return
+    await conn.execute(
+        "UPDATE custody SET storage=storage || %s WHERE batch_id=%s", (update, batch_id),
+    )
+    await conn.execute(
+        "DELETE FROM replication_outbox WHERE batch_id=%s "
+        "AND completed ?& ARRAY['n1','n2','n3']", (batch_id,),
+    )
+
+
+async def _node_worker(app, node):
     while True:
         try:
-            worked = await process_one(app)
+            if await process_node(app, node):
+                continue
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _LOG.warning("replication worker failed for %s: %s", node, type(exc).__name__)
+        await asyncio.sleep(0.2)
+
+
+async def _metrics_worker(app):
+    while True:
+        try:
             await update_pending_metrics(app)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            _LOG.warning("replication worker failed: %s", type(exc).__name__)
-            worked = False
-        await asyncio.sleep(0.2 if worked else 2)
+            _LOG.warning("replication metrics failed: %s", type(exc).__name__)
+        await asyncio.sleep(0.5)
+
+
+async def run(app):
+    """Start independent node workers and rebuild durable backlog metrics."""
+    await asyncio.gather(*(_node_worker(app, node) for node in _NODES), _metrics_worker(app))
 
 
 async def update_pending_metrics(app):

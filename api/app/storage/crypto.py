@@ -31,13 +31,38 @@ async def subject_key(conn, master, subject):
     return AESGCM(master.decrypt(wrapped[:12], wrapped[12:], aad))
 
 
+async def subject_keys(conn, master, subjects):
+    """Lock existing keys in one query, then create and lock only missing keys."""
+    subjects = sorted(subjects)
+    cursor = await conn.execute(
+        "SELECT subject_pseudo, wrapped_key FROM subject_keys "
+        "WHERE subject_pseudo = ANY(%s::text[]) ORDER BY subject_pseudo FOR SHARE", (subjects,)
+    )
+    wrapped = dict(await cursor.fetchall())
+    missing = [subject for subject in subjects if subject not in wrapped]
+    if missing:
+        candidates = [seal(master, AESGCM.generate_key(bit_length=256), subject.encode())
+                      for subject in missing]
+        await conn.execute(
+            "INSERT INTO subject_keys(subject_pseudo, wrapped_key) "
+            "SELECT subject, key FROM unnest(%s::text[], %s::bytea[]) AS entries(subject, key) "
+            "ORDER BY subject ON CONFLICT (subject_pseudo) DO NOTHING", (missing, candidates),
+        )
+        cursor = await conn.execute(
+            "SELECT subject_pseudo, wrapped_key FROM subject_keys "
+            "WHERE subject_pseudo = ANY(%s::text[]) ORDER BY subject_pseudo FOR SHARE", (missing,)
+        )
+        wrapped.update(await cursor.fetchall())
+    return {subject: (None if wrapped[subject] is None else AESGCM(
+        master.decrypt(wrapped[subject][:12], wrapped[subject][12:], subject.encode())
+    )) for subject in subjects}
+
+
 async def archive(conn, batch, rows, master_key):
     if not master_key:
         raise ValueError("Missing HK_MASTER_KEY")
     master = AESGCM(hashlib.sha256(master_key.encode()).digest())
-    keys = {}
-    for subject in sorted({row["subject_pseudo"] for row in rows}):
-        keys[subject] = await subject_key(conn, master, subject)
+    keys = await subject_keys(conn, master, {row["subject_pseudo"] for row in rows})
     logs = []
     for event, row in zip(batch["logs"], rows, strict=True):
         subject = row["subject_pseudo"]
